@@ -35,7 +35,7 @@ Virtual panels use Android's `VirtualDisplay` with an `ImageReader`. Separate ex
 
 ## Linux app panels
 
-Install Python 3, Xvfb, and the X11 and XTest runtime libraries. On Debian or Ubuntu the packages are `python3 xvfb libx11-6 libxtst6`. Install an X11 app such as `xterm` to test. Openbox is optional and supplies window management inside the virtual desktop when installed.
+Install Python 3, Xvfb, and the X11 and XTest runtime libraries. On Debian or Ubuntu the packages are `python3 xvfb libx11-6 libxtst6`. Install an X11 app such as `xterm` to test. If app launch reports missing Xvfb, install it and try Open app again. GPU warnings at startup can occur separately from launching app panels. Openbox is optional and supplies window management inside the virtual desktop when installed.
 
 1. Pick **Left**, **Center**, or **Right**, then open **Displays**. Enter an app command such as `xterm` and select **Open app**.
 2. Enable **App input mode** to click, drag, and type in the selected live panel. Turn it off to look around with the mouse. Use **Stop panel** to close the selected private display and its app.

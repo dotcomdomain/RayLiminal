@@ -75,7 +75,7 @@ def auth_record(cookie):
 
 
 class Panel:
-    def __init__(self, x11, directory, command):
+    def __init__(self, x11, directory, args):
         self.x11 = x11
         self.directory = directory
         self.server = self.app = self.wm = self.connection = None
@@ -123,9 +123,6 @@ class Panel:
             self.root = x11.root(self.connection)
             if shutil.which("openbox"):
                 self.wm = self.spawn(["openbox"], "wm.log")
-            args = shlex.split(command)
-            if not args:
-                raise ValueError("Enter a Linux app command.")
             program = Path(args[0]).name
             if program in ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable"):
                 if not any(arg.startswith("--user-data-dir") for arg in args[1:]):
@@ -255,10 +252,17 @@ def main(instance, parent):
                     if action == "launch":
                         if index in slots:
                             raise ValueError("Stop the current panel before launching another app in it.")
+                        if not shutil.which("Xvfb"):
+                            raise RuntimeError("Xvfb is required for app panels. On Debian or Ubuntu, run: sudo apt install xvfb")
+                        args = shlex.split(request["command"])
+                        if not args:
+                            raise ValueError("Enter a Linux app command.")
+                        if not shutil.which(args[0]):
+                            raise RuntimeError(f"App executable not found: {args[0]}. Install it or enter another command.")
                         directory = instance / f"panel-{index}"
                         if directory.exists():
                             shutil.rmtree(directory)
-                        slots[index] = Panel(x11, directory, request["command"])
+                        slots[index] = Panel(x11, directory, args)
                         last_status = f"Panel {index + 1} running on {slots[index].display}."
                     elif action == "stop" and index in slots:
                         slots.pop(index).close()

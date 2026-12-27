@@ -4,11 +4,11 @@ const PANEL_SIZE := Vector2i(960, 540)
 const SpatialOutput = preload("res://spatial_output.gd")
 const HELPER := "res://linux_bridge/panel_host.py"
 
-var menu := AcceptDialog.new()
+var menu := ColorRect.new()
 var command := LineEdit.new()
 var status := Label.new()
 var touch := CheckButton.new()
-var screens := OptionButton.new()
+var screens := ItemList.new()
 var spatial_output := SpatialOutput.new()
 var instance_dir := ""
 var pid := -1
@@ -19,18 +19,45 @@ var active: Array = []
 
 func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Callable) -> void:
 	super.setup(view, selected, apply, restore)
-	menu.title = "Linux displays"
-	menu.ok_button_text = "Done"
-	menu.exclusive = true
-	add_child(menu)
+	var overlay := CanvasLayer.new()
+	overlay.layer = 3
+	add_child(overlay)
+	overlay.add_child(menu)
+	menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	menu.color = Color(0.02, 0.04, 0.08, 0.65)
+	menu.hide()
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	menu.add_child(center)
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size.x = 480
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("#192332")
+	style.set_corner_radius_all(12)
+	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+		style.set_content_margin(side, 18)
+	panel.add_theme_stylebox_override("panel", style)
+	center.add_child(panel)
+
 	var contents := VBoxContainer.new()
-	contents.custom_minimum_size.x = 440
 	contents.add_theme_constant_override("separation", 10)
-	menu.add_child(contents)
+	panel.add_child(contents)
+	var title_row := HBoxContainer.new()
+	contents.add_child(title_row)
+	var title := Label.new()
+	title.text = "Linux displays"
+	title.add_theme_font_size_override("font_size", 22)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_row.add_child(title)
+	add_button(title_row, "Done", menu.hide)
+
+	contents.add_child(screens)
+	screens.allow_reselect = true
+	screens.item_activated.connect(func(_index: int) -> void: _present())
 	var output := HBoxContainer.new()
 	contents.add_child(output)
-	screens.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	output.add_child(screens)
 	add_button(output, "Present 3D scene", _present)
 	add_button(output, "Stop output", spatial_output.stop)
 	spatial_output.title = "RayLiminal Spatial Output"
@@ -58,18 +85,29 @@ func open_menu() -> void:
 	screens.clear()
 	for index in range(DisplayServer.get_screen_count()):
 		var size := DisplayServer.screen_get_size(index)
-		screens.add_item("Display %d · %d × %d" % [index + 1, size.x, size.y], index)
+		screens.add_item("Display %d · %d × %d" % [index + 1, size.x, size.y])
+	screens.custom_minimum_size.y = 8 + 28 * clampi(screens.item_count, 1, 4)
 	if screens.item_count > 0:
 		var control_screen := get_window().current_screen
 		var suggested := (control_screen + 1) % screens.item_count
 		if spatial_output.visible:
 			suggested = spatial_output.current_screen
 		screens.select(clampi(suggested, 0, screens.item_count - 1))
-	menu.popup_centered()
+	menu.show()
+	screens.grab_focus()
+
+
+func _input(event: InputEvent) -> void:
+	if menu.visible and event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+		menu.hide()
+		get_viewport().set_input_as_handled()
 
 
 func _present() -> void:
-	var target := screens.get_selected_id()
+	var selection := screens.get_selected_items()
+	if selection.is_empty():
+		return
+	var target := selection[0]
 	if target < 0 or target >= DisplayServer.get_screen_count():
 		return
 	menu.hide()
@@ -145,7 +183,7 @@ func send_gesture(start: Vector3, finish: Vector3, duration: int) -> void:
 
 func send_key(event: InputEventKey) -> bool:
 	var index: int = panel_index.call()
-	if not touch_enabled() or index not in active or event.ctrl_pressed or event.alt_pressed or event.meta_pressed:
+	if menu.visible or not touch_enabled() or index not in active or event.ctrl_pressed or event.alt_pressed or event.meta_pressed:
 		return false
 	var key: String = {
 		KEY_BACKSPACE: "BackSpace", KEY_ENTER: "Return", KEY_TAB: "Tab", KEY_ESCAPE: "Escape",
@@ -186,7 +224,7 @@ func _process(_delta: float) -> void:
 			upload_frame(index, file.get_buffer(PANEL_SIZE.x * PANEL_SIZE.y * 4), PANEL_SIZE)
 	if pid > 0 and not OS.is_process_running(pid):
 		if not state is Dictionary:
-			status.text = "The Linux display worker stopped."
+			status.text = "The Linux display worker stopped. Check that Python 3 is installed."
 		for index: int in active:
 			restore_texture(index)
 		active.clear()
