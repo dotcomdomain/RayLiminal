@@ -10,7 +10,14 @@ out="$(realpath -m -- "$out")"
 mkdir -p -- "$(dirname -- "$out")"
 template_dir="$project_dir/android/build"
 if [[ ! -f "$template_dir/build.gradle" ]]; then
-    "$godot" --headless --path "$project_dir" --install-android-build-template --editor --quit
+    template="${GODOT_ANDROID_TEMPLATE:-${XDG_DATA_HOME:-$HOME/.local/share}/godot/export_templates/4.5.1.stable/android_source.zip}"
+    if [[ -f "$template" ]]; then
+        mkdir -p -- "$template_dir"
+        unzip -oq "$template" -d "$template_dir"
+        printf '4.5.1.stable\n' > "$project_dir/android/.build_version"
+    else
+        "$godot" --headless --path "$project_dir" --install-android-build-template --editor --quit
+    fi
 fi
 test -f "$template_dir/build.gradle" || { echo 'Install the Godot 4.5.1 Android build template first.' >&2; exit 1; }
 touch "$project_dir/android/.gdignore"

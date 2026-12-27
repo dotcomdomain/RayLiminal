@@ -1,26 +1,18 @@
-extends Node
+extends "res://display_panels.gd"
 
 const PANEL_SIZE := Vector2i(640, 360)
 
 var java: Variant
-var preview: SubViewport
-var panel_index: Callable
-var apply_frame: Callable
-var restore_panel: Callable
 var menu := AcceptDialog.new()
 var displays := OptionButton.new()
 var package_name := LineEdit.new()
 var status := Label.new()
 var touch := CheckButton.new()
 var text_entry := LineEdit.new()
-var captured: Array[ImageTexture] = [null, null, null]
 
 
 func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Callable) -> void:
-	preview = view
-	panel_index = selected
-	apply_frame = apply
-	restore_panel = restore
+	super.setup(view, selected, apply, restore)
 	if Engine.has_singleton("AndroidRuntime"):
 		var runtime: Variant = Engine.get_singleton("AndroidRuntime")
 		var bridge_class := JavaClassWrapper.wrap("io.github.rikkachunibyo.rayliminal.DisplayBridge")
@@ -75,12 +67,7 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 
 
 func _button(parent: Control, label: String, callback: Callable) -> void:
-	var button := Button.new()
-	button.text = label
-	button.disabled = java == null
-	button.pressed.connect(callback)
-	parent.add_child(button)
-
+	add_button(parent, label, callback, java != null)
 
 func open_menu() -> void:
 	if java != null:
@@ -110,8 +97,7 @@ func _present() -> void:
 func _stop_panel() -> void:
 	var index: int = panel_index.call()
 	java.stopPanel(index)
-	captured[index] = null
-	restore_panel.call(index)
+	restore_texture(index)
 
 
 func _launch_app() -> void:
@@ -127,14 +113,9 @@ func touch_enabled() -> bool:
 func send_gesture(start: Vector3, finish: Vector3, duration: int) -> void:
 	if java == null or not java.isAppPanel(int(start.z)):
 		return
-	var from := _panel_pixel(start)
-	var to := _panel_pixel(finish)
+	var from := panel_pixel(start, PANEL_SIZE)
+	var to := panel_pixel(finish, PANEL_SIZE)
 	java.panelTouch(int(start.z), from.x, from.y, to.x, to.y, duration)
-
-
-func _panel_pixel(hit: Vector3) -> Vector2i:
-	return Vector2i(clampi(int(hit.x * PANEL_SIZE.x), 0, PANEL_SIZE.x - 1),
-		clampi(int(hit.y * PANEL_SIZE.y), 0, PANEL_SIZE.y - 1))
 
 
 func _send_text() -> void:
@@ -153,12 +134,7 @@ func _process(_delta: float) -> void:
 		var pixels: Variant = java.pollPanelFrame(index)
 		if pixels == null or pixels.size() != PANEL_SIZE.x * PANEL_SIZE.y * 4:
 			continue
-		var image := Image.create_from_data(PANEL_SIZE.x, PANEL_SIZE.y, false, Image.FORMAT_RGBA8, pixels)
-		if captured[index] == null:
-			captured[index] = ImageTexture.create_from_image(image)
-		else:
-			captured[index].update(image)
-		apply_frame.call(index, captured[index])
+		upload_frame(index, pixels, PANEL_SIZE)
 	if java.isPresenting():
 		var image := preview.get_texture().get_image()
 		if image == null or image.is_empty():

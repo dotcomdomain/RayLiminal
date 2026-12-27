@@ -31,7 +31,19 @@ Set the monitor to extended desktop, drag the app window onto it and choose **Fu
 4. Select a panel, enter an installed app's package ID (for example, `com.android.settings`) and tap **Open app**. The dialog reports whether the selected package has a task on the intended display. Android and individual apps can still reject secondary-display launches.
 5. Enable **App touch mode** and close the dialog. Tap or swipe directly over a live app panel in the preview. Turn off the mode to drag the view again. The dialog also has **App Back**, **Enter**, and a **Send text** field for the focused app field.
 
-Virtual panels use Android's `VirtualDisplay` with an `ImageReader`. Separate external output uses an Android `Presentation`. External output attempts one frame copy per render tick. Virtual panels consume the newest available Android frame. Actual throughput depends on the device and the cost of reading back and copying the scene. Test panels and external output work without Shizuku. Real app panels use Shizuku in ADB mode without root. RayLiminal does not change DeX settings. Disable DeX auto-start in Samsung settings if that option is available, then use the display chooser to check what Android exposes. Disconnecting the display ends its presentation. Linux and Windows still use the ordinary desktop preview.
+Virtual panels use Android's `VirtualDisplay` with an `ImageReader`. Separate external output uses an Android `Presentation`. External output attempts one frame copy per render tick. Virtual panels consume the newest available Android frame. Actual throughput depends on the device and the cost of reading back and copying the scene. Test panels and external output work without Shizuku. Real app panels use Shizuku in ADB mode without root. RayLiminal does not change DeX settings. Disable DeX auto-start in Samsung settings if that option is available, then use the display chooser to check what Android exposes. Disconnecting the display ends its presentation. Windows still uses the ordinary desktop preview.
+
+## Linux app panels
+
+Install Python 3, Xvfb, and the X11 and XTest runtime libraries. On Debian or Ubuntu the packages are `python3 xvfb libx11-6 libxtst6`. Install an X11 app such as `xterm` to test. Openbox is optional and supplies window management inside the virtual desktop when installed.
+
+1. Pick **Left**, **Center**, or **Right**, then open **Displays**. Enter an app command such as `xterm` and select **Open app**.
+2. Enable **App input mode** to click, drag, and type in the selected live panel. Turn it off to look around with the mouse. Use **Stop panel** to close the selected private display and its app.
+3. To show RayLiminal on glasses or a monitor that Linux already detects, choose it in the **Displays** menu and use **Fullscreen on display**.
+
+Each live panel is a private Xvfb display. This works when RayLiminal itself is running on X11 or Wayland, as long as the launched app supports X11. These displays don't appear as monitors in GNOME or KDE, and existing windows cannot be dragged into them. Supported Chromium and Firefox launch commands get separate temporary profiles by default. Other single-instance apps may open an existing process elsewhere. RayLiminal removes its temporary display directories on exit.
+
+Godot handles the shared spatial layout, panel hit-testing, texture upload, and normalized input coordinates. The Linux and Android adapters handle native display creation, frame delivery, and app input.
 
 ## Timing notes
 
@@ -41,7 +53,7 @@ RayNeo specifies [120 Hz in 2D and 60 Hz in 3D](https://www.rayneo.com/blogs/new
 
 `spatial_workspace.gd` owns the panel placement, perspective camera, and hit testing. It accepts textures and a quaternion in Godot coordinates. Rendering can respond to new head orientation while reusing the same panel textures. `main.gd` supplies simulated pose and panel sources. Godot presents the resulting image in the app's window.
 
-The Godot renderer is shared across platforms. Android has an experimental virtual display and external presentation bridge. Desktop virtual monitors, GT/GT Max USB motion data, glasses controls, and firmware features still need native integrations.
+The Godot renderer is shared across platforms. Android has a virtual display and external presentation bridge. Linux has independent X11 app panels. Desktop compositor-integrated virtual monitors, GT/GT Max USB motion data, glasses controls, and firmware features still need native integrations.
 
 ## Smoke test
 

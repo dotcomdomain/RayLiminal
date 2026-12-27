@@ -1,6 +1,8 @@
 extends Control
 
 const AndroidDisplays = preload("res://android_displays.gd")
+const LinuxDisplays = preload("res://linux_displays.gd")
+const DisplayPanels = preload("res://display_panels.gd")
 const Workspace = preload("res://spatial_workspace.gd")
 const DemoPanel = preload("res://demo_panel.gd")
 const PoseSimulator = preload("res://pose_simulator.gd")
@@ -20,7 +22,7 @@ var fullscreen := Button.new()
 var angles := Vector2.ZERO
 var drag_distance := 0.0
 var look_touch := -1
-var android_displays: AndroidDisplays
+var displays: DisplayPanels
 var app_touch_start := Vector3(0, 0, -1)
 var app_touch_time := 0
 var editing := CheckButton.new()
@@ -74,11 +76,13 @@ func _ready() -> void:
 	preview.add_child(scene)
 	scene.add_child(workspace)
 	_add_demo_textures()
-	if OS.get_name() == "Android":
-		android_displays = AndroidDisplays.new()
-		add_child(android_displays)
-		android_displays.setup(scene, func() -> int: return selected.selected, _show_android_frame, _restore_panel)
-		_button(header, "Displays", android_displays.open_menu)
+	match OS.get_name():
+		"Android": displays = AndroidDisplays.new()
+		"Linux": displays = LinuxDisplays.new()
+	if displays != null:
+		add_child(displays)
+		displays.setup(scene, func() -> int: return selected.selected, _show_platform_frame, _restore_panel)
+		_button(header, "Displays", displays.open_menu)
 
 	var footer := _bar(stack)
 	for panel_name in PANEL_NAMES:
@@ -242,7 +246,7 @@ func _input(event: InputEvent) -> void:
 
 
 func _app_input_enabled() -> bool:
-	return android_displays != null and android_displays.touch_enabled() and not editing.button_pressed
+	return displays != null and displays.touch_enabled() and not editing.button_pressed
 
 
 func _app_pointer(pixel: Vector2, pressed: bool) -> void:
@@ -254,7 +258,7 @@ func _app_pointer(pixel: Vector2, pressed: bool) -> void:
 			selected.select(int(hit.z))
 			_refresh_inspector()
 	elif hit.z >= 0 and hit.z == app_touch_start.z:
-		android_displays.send_gesture(app_touch_start, hit, Time.get_ticks_msec() - app_touch_time)
+		displays.send_gesture(app_touch_start, hit, Time.get_ticks_msec() - app_touch_time)
 		app_touch_start.z = -1
 
 
@@ -326,6 +330,9 @@ func _rotate(degrees: Vector2) -> void:
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed:
+		return
+	if _app_input_enabled() and displays.send_key(event):
+		get_viewport().set_input_as_handled()
 		return
 	match event.physical_keycode:
 		KEY_A: _rotate(Vector2(4, 0))
@@ -413,10 +420,10 @@ func _load_image(path: String) -> void:
 	_update_status()
 
 
-func _show_android_frame(index: int, texture: Texture2D) -> void:
+func _show_platform_frame(index: int, texture: Texture2D) -> void:
 	workspace.set_panel_texture(index, texture)
-	if source_names[index] != "Android display":
-		source_names[index] = "Android display"
+	if source_names[index] != "Live display":
+		source_names[index] = "Live display"
 		if selected.selected == index:
 			_update_status()
 
