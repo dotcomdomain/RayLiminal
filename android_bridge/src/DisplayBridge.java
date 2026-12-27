@@ -47,7 +47,6 @@ public final class DisplayBridge {
         VirtualDisplay display;
         Presentation pattern;
         volatile int displayId = Display.INVALID_DISPLAY;
-        long lastFrame;
     }
 
     public DisplayBridge(Activity activity) {
@@ -250,13 +249,12 @@ public final class DisplayBridge {
         slot.display = null;
         slot.reader = null;
         slot.frame.set(null);
-        slot.lastFrame = 0;
     }
 
     private static void readFrame(Slot slot, ImageReader reader) {
         if (slot.reader != reader || slot.displayId == Display.INVALID_DISPLAY) return;
         try (Image image = reader.acquireLatestImage()) {
-            if (image == null || (slot.lastFrame != 0 && image.getTimestamp() - slot.lastFrame < 66_000_000L)) return;
+            if (image == null) return;
             Image.Plane plane = image.getPlanes()[0];
             if (plane.getPixelStride() != 4) return;
             ByteBuffer source = plane.getBuffer();
@@ -270,7 +268,6 @@ public final class DisplayBridge {
                 source.get(pixels, row * line, line);
             }
             slot.frame.set(pixels);
-            slot.lastFrame = image.getTimestamp();
         }
     }
 

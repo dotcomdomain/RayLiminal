@@ -1,7 +1,6 @@
 extends Node
 
 const PANEL_SIZE := Vector2i(640, 360)
-const FRAME_INTERVAL := 1.0 / 15.0
 
 var java: Variant
 var preview: SubViewport
@@ -13,7 +12,6 @@ var displays := OptionButton.new()
 var package_name := LineEdit.new()
 var status := Label.new()
 var captured: Array[ImageTexture] = [null, null, null]
-var next_frame := 0.0
 
 
 func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Callable) -> void:
@@ -105,13 +103,11 @@ func _launch_app() -> void:
 		java.launchApp(panel_index.call(), name)
 
 
-func _process(delta: float) -> void:
-	next_frame -= delta
-	if next_frame > 0.0:
-		return
-	next_frame = FRAME_INTERVAL
+func _process(_delta: float) -> void:
 	if menu.visible:
-		status.text = str(java.status())
+		var message := str(java.status())
+		if status.text != message:
+			status.text = message
 	for index in range(captured.size()):
 		if not java.isPanelActive(index):
 			continue
