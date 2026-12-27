@@ -11,6 +11,8 @@ var menu := AcceptDialog.new()
 var displays := OptionButton.new()
 var package_name := LineEdit.new()
 var status := Label.new()
+var touch := CheckButton.new()
+var text_entry := LineEdit.new()
 var captured: Array[ImageTexture] = [null, null, null]
 
 
@@ -48,7 +50,22 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 	package_name.placeholder_text = "Android app package, e.g. com.android.settings"
 	package_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	launch.add_child(package_name)
-	_button(launch, "Try launch", _launch_app)
+	_button(launch, "Open app", _launch_app)
+	var controls := HBoxContainer.new()
+	contents.add_child(controls)
+	_button(controls, "Connect Shizuku", func() -> void: java.connectShizuku())
+	touch.text = "App touch mode"
+	touch.disabled = java == null
+	controls.add_child(touch)
+	_button(controls, "App Back", func() -> void: java.panelKey(panel_index.call(), 4))
+	_button(controls, "Enter", func() -> void: java.panelKey(panel_index.call(), 66))
+	var typing := HBoxContainer.new()
+	contents.add_child(typing)
+	text_entry.placeholder_text = "Text for the focused app field"
+	text_entry.max_length = 160
+	text_entry.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	typing.add_child(text_entry)
+	_button(typing, "Send text", _send_text)
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	contents.add_child(status)
 	if java == null:
@@ -101,6 +118,28 @@ func _launch_app() -> void:
 	var name := package_name.text.strip_edges()
 	if not name.is_empty():
 		java.launchApp(panel_index.call(), name)
+
+
+func touch_enabled() -> bool:
+	return touch.button_pressed
+
+
+func send_gesture(start: Vector3, finish: Vector3, duration: int) -> void:
+	if java == null or not java.isAppPanel(int(start.z)):
+		return
+	var from := _panel_pixel(start)
+	var to := _panel_pixel(finish)
+	java.panelTouch(int(start.z), from.x, from.y, to.x, to.y, duration)
+
+
+func _panel_pixel(hit: Vector3) -> Vector2i:
+	return Vector2i(clampi(int(hit.x * PANEL_SIZE.x), 0, PANEL_SIZE.x - 1),
+		clampi(int(hit.y * PANEL_SIZE.y), 0, PANEL_SIZE.y - 1))
+
+
+func _send_text() -> void:
+	if not text_entry.text.is_empty():
+		java.panelText(panel_index.call(), text_entry.text)
 
 
 func _process(_delta: float) -> void:

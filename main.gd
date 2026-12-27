@@ -20,6 +20,9 @@ var fullscreen := Button.new()
 var angles := Vector2.ZERO
 var drag_distance := 0.0
 var look_touch := -1
+var android_displays: AndroidDisplays
+var app_touch_start := Vector3(0, 0, -1)
+var app_touch_time := 0
 var editing := CheckButton.new()
 var inspector := GridContainer.new()
 var layout_fields: Array[SpinBox] = []
@@ -72,7 +75,7 @@ func _ready() -> void:
 	scene.add_child(workspace)
 	_add_demo_textures()
 	if OS.get_name() == "Android":
-		var android_displays := AndroidDisplays.new()
+		android_displays = AndroidDisplays.new()
 		add_child(android_displays)
 		android_displays.setup(scene, func() -> int: return selected.selected, _show_android_frame, _restore_panel)
 		_button(header, "Displays", android_displays.open_menu)
@@ -190,6 +193,11 @@ func _build_theme() -> Theme:
 
 
 func _look_input(event: InputEvent) -> void:
+	if _app_input_enabled():
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			_app_pointer(event.position, event.pressed)
+			preview.accept_event()
+		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed:
 			drag_distance = 0.0
@@ -208,18 +216,46 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		if event.pressed and look_touch == -1 and preview.get_global_rect().has_point(event.position):
 			look_touch = event.index
+			if _app_input_enabled():
+				_app_pointer(event.position - preview.global_position, true)
+				get_viewport().set_input_as_handled()
+				return
 			drag_distance = 0.0
 			if editing.button_pressed:
 				_select_at(event.position - preview.global_position)
 			get_viewport().set_input_as_handled()
 		elif not event.pressed and event.index == look_touch:
 			look_touch = -1
+			if _app_input_enabled():
+				if not event.canceled:
+					_app_pointer(event.position - preview.global_position, false)
+				app_touch_start.z = -1
+				get_viewport().set_input_as_handled()
+				return
 			if drag_distance <= 4.0 and not event.canceled and preview.get_global_rect().has_point(event.position):
 				_select_at(event.position - preview.global_position)
 			get_viewport().set_input_as_handled()
 	elif event is InputEventScreenDrag and event.index == look_touch:
-		_drag(event.relative)
+		if not _app_input_enabled():
+			_drag(event.relative)
 		get_viewport().set_input_as_handled()
+
+
+func _app_input_enabled() -> bool:
+	return android_displays != null and android_displays.touch_enabled() and not editing.button_pressed
+
+
+func _app_pointer(pixel: Vector2, pressed: bool) -> void:
+	var hit := workspace.panel_hit(pixel)
+	if pressed:
+		app_touch_start = hit
+		app_touch_time = Time.get_ticks_msec()
+		if hit.z >= 0:
+			selected.select(int(hit.z))
+			_refresh_inspector()
+	elif hit.z >= 0 and hit.z == app_touch_start.z:
+		android_displays.send_gesture(app_touch_start, hit, Time.get_ticks_msec() - app_touch_time)
+		app_touch_start.z = -1
 
 
 func _select_at(pixel: Vector2) -> void:
@@ -430,7 +466,8 @@ func _save_layout() -> void:
 func _smoke_test() -> void:
 	await get_tree().process_frame
 	var center := Vector2(scene.size) / 2.0
-	var straight := workspace.panel_at(center) == 1
+	var hit := workspace.panel_hit(center)
+	var straight := int(hit.z) == 1 and Vector2(hit.x, hit.y).is_equal_approx(Vector2(0.5, 0.5))
 	var side_angle := atan2(workspace.panels[0].position.x, -workspace.panels[0].position.z)
 	_rotate(Vector2(-rad_to_deg(side_angle), 0))
 	var left := workspace.panel_at(center) == 0

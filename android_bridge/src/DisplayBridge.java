@@ -1,10 +1,12 @@
 package io.github.rikkachunibyo.rayliminal;
 
 import android.app.Activity;
-import android.app.ActivityOptions;
 import android.app.Presentation;
 import android.content.Context;
-import android.content.Intent;
+import android.content.ComponentName;
+import android.content.ServiceConnection;
+import android.content.pm.PackageManager;
+import android.os.IBinder;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -15,7 +17,6 @@ import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.media.Image;
 import android.media.ImageReader;
-import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Display;
@@ -27,7 +28,11 @@ import android.widget.LinearLayout;
 import android.widget.TextClock;
 import android.widget.TextView;
 import java.nio.ByteBuffer;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicReferenceArray;
+import rikka.shizuku.Shizuku;
 
 public final class DisplayBridge {
     public static final int WIDTH = 640;
@@ -36,7 +41,42 @@ public final class DisplayBridge {
     private final Activity activity;
     private final DisplayManager manager;
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private final Slot[] slots = new Slot[SLOT_COUNT];
+    private final AtomicReferenceArray<Slot> slots = new AtomicReferenceArray<>(SLOT_COUNT);
+    private final ExecutorService calls = Executors.newSingleThreadExecutor();
+    private final boolean[] pending = new boolean[SLOT_COUNT];
+    private final Shizuku.UserServiceArgs serviceArgs;
+    private volatile IPanelService helper;
+    private boolean binding;
+    private boolean closed;
+    private static final int SHIZUKU_PERMISSION = 41;
+    private final Shizuku.OnRequestPermissionResultListener permission = (code, result) -> {
+        if (code != SHIZUKU_PERMISSION) return;
+        ui.post(() -> {
+            if (closed) return;
+            if (result == PackageManager.PERMISSION_GRANTED) connectOnUi();
+            else message = "Shizuku permission was declined.";
+        });
+    };
+    private final ServiceConnection connection = new ServiceConnection() {
+        @Override public void onServiceConnected(ComponentName name, IBinder binder) {
+            if (closed || !binding) return;
+            helper = IPanelService.Stub.asInterface(binder);
+            message = "Shizuku connected. Open an app in the selected panel.";
+        }
+
+        @Override public void onServiceDisconnected(ComponentName name) {
+            ui.post(() -> {
+                if (closed || !binding) return;
+                helper = null;
+                binding = false;
+                for (int i = 0; i < SLOT_COUNT; i++) {
+                    Slot slot = slots.get(i);
+                    if (slot.owner != null) releasePanel(slot);
+                }
+                message = "Shizuku disconnected. Check Shizuku and reconnect.";
+            });
+        }
+    };
     private volatile String message = "Connect a display or start a virtual panel.";
     private volatile FrameView output;
     private Presentation presentation;
@@ -46,13 +86,17 @@ public final class DisplayBridge {
         ImageReader reader;
         VirtualDisplay display;
         Presentation pattern;
+        volatile IPanelService owner;
         volatile int displayId = Display.INVALID_DISPLAY;
     }
 
     public DisplayBridge(Activity activity) {
         this.activity = activity;
         manager = (DisplayManager) activity.getSystemService(Context.DISPLAY_SERVICE);
-        for (int i = 0; i < slots.length; i++) slots[i] = new Slot();
+        for (int i = 0; i < SLOT_COUNT; i++) slots.set(i, new Slot());
+        serviceArgs = new Shizuku.UserServiceArgs(new ComponentName(activity, PanelService.class))
+                .tag("rayliminal-panels").processNameSuffix("panel-service").version(4).daemon(false);
+        Shizuku.addRequestPermissionResultListener(permission);
     }
 
     public String status() {
@@ -64,7 +108,7 @@ public final class DisplayBridge {
     }
 
     public boolean isPanelActive(int index) {
-        return slots[index].displayId != Display.INVALID_DISPLAY;
+        return slots.get(index).displayId != Display.INVALID_DISPLAY;
     }
 
     public String[] externalDisplays() {
@@ -77,8 +121,8 @@ public final class DisplayBridge {
     private boolean isExternalCandidate(Display display) {
         if (display.getDisplayId() == activity.getWindowManager().getDefaultDisplay().getDisplayId()
                 || (display.getFlags() & Display.FLAG_PRIVATE) != 0) return false;
-        for (Slot slot : slots) {
-            if (display.getDisplayId() == slot.displayId) return false;
+        for (int i = 0; i < SLOT_COUNT; i++) {
+            if (display.getDisplayId() == slots.get(i).displayId) return false;
         }
         return true;
     }
@@ -134,11 +178,18 @@ public final class DisplayBridge {
 
     public void startPanel(int index) {
         ui.post(() -> {
+            if (pending[index]) return;
             try {
-                Slot slot = slots[index];
+                Slot slot = slots.get(index);
+                if (slot.owner != null) {
+                    releasePanel(index, slot);
+                    slot = new Slot();
+                    slots.set(index, slot);
+                }
                 if (slot.display == null) {
                     slot.reader = ImageReader.newInstance(WIDTH, HEIGHT, PixelFormat.RGBA_8888, 2);
-                    slot.reader.setOnImageAvailableListener(reader -> readFrame(slot, reader), ui);
+                    Slot receiving = slot;
+                    slot.reader.setOnImageAvailableListener(reader -> readFrame(receiving, reader), ui);
                     // OWN_CONTENT_ONLY ensures the phone screen is never mirrored into the panel.
                     int flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
                             | DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
@@ -152,7 +203,7 @@ public final class DisplayBridge {
                 showPattern(index, slot);
                 message = "Android virtual display " + slot.displayId + " is active.";
             } catch (RuntimeException error) {
-                releasePanel(slots[index]);
+                releasePanel(slots.get(index));
                 message = "Virtual display unavailable: " + error.getClass().getSimpleName();
             }
         });
@@ -183,61 +234,175 @@ public final class DisplayBridge {
         slot.pattern = pattern;
     }
 
+    public void connectShizuku() {
+        ui.post(this::connectOnUi);
+    }
+
+    private void connectOnUi() {
+        if (closed || helper != null) return;
+        try {
+            if (!Shizuku.pingBinder()) {
+                message = "Start Shizuku in ADB mode, then tap Connect Shizuku.";
+                return;
+            }
+            if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+                message = "Allow RayLiminal in the Shizuku permission dialog.";
+                Shizuku.requestPermission(SHIZUKU_PERMISSION);
+                return;
+            }
+            if (Shizuku.getUid() != 2000) {
+                message = "This preview needs Shizuku started through ADB or Wireless Debugging.";
+                return;
+            }
+            if (binding) return;
+            binding = true;
+            message = "Connecting to Shizuku…";
+            Shizuku.bindUserService(serviceArgs, connection);
+            ui.postDelayed(() -> {
+                if (!closed && binding && helper == null) {
+                    binding = false;
+                    try {
+                        Shizuku.unbindUserService(serviceArgs, connection, true);
+                    } catch (RuntimeException ignored) {}
+                    message = "The Shizuku panel service did not answer. Tap Connect to retry.";
+                }
+            }, 8000);
+        } catch (RuntimeException error) {
+            binding = false;
+            message = "Shizuku connection failed: " + describe(error);
+        }
+    }
+
     public void launchApp(int index, String packageName) {
         ui.post(() -> {
-            Slot slot = slots[index];
-            if (slot.display == null) {
-                message = "Start a virtual panel before launching an app.";
+            IPanelService host = helper;
+            if (host == null) {
+                connectOnUi();
                 return;
             }
-            if (Build.VERSION.SDK_INT < 26) {
-                message = "Launching external apps requires Android 8 or newer.";
-                return;
+            if (pending[index]) return;
+            Slot previous = slots.get(index);
+            // Reuse the shell-owned display when switching to a different app in that slot.
+            Slot next = previous.owner == host ? previous : new Slot();
+            if (next != previous) {
+                next.owner = host;
+                next.reader = ImageReader.newInstance(WIDTH, HEIGHT, PixelFormat.RGBA_8888, 2);
+                next.reader.setOnImageAvailableListener(reader -> readFrame(next, reader), ui);
             }
-            ActivityOptions options = ActivityOptions.makeBasic();
-            options.setLaunchDisplayId(slot.displayId);
-            try {
-                if (Build.VERSION.SDK_INT >= 33) {
-                    activity.startIntentSenderForResult(
-                            activity.getPackageManager().getLaunchIntentSenderForPackage(packageName),
-                            -1, null, 0, 0, 0, options.toBundle());
-                } else {
-                    Intent intent = activity.getPackageManager().getLaunchIntentForPackage(packageName);
-                    if (intent == null) {
-                        message = "App not installed or not visible to Android.";
+            pending[index] = true;
+            message = "Opening " + packageName + " through Shizuku…";
+            calls.execute(() -> {
+                String failure;
+                try {
+                    if (next != previous) next.displayId = host.createPanel(index, next.reader.getSurface());
+                    failure = host.launch(index, next.displayId, packageName);
+                } catch (Exception error) {
+                    failure = describe(error);
+                }
+                String result = failure;
+                ui.post(() -> {
+                    pending[index] = false;
+                    if (closed || host != helper || !result.isEmpty()) {
+                        if (next != previous) releasePanel(index, next);
+                        if (!closed) message = result.isEmpty() ? "Shizuku disconnected." : result;
                         return;
                     }
-                    activity.startActivity(intent, options.toBundle());
-                }
-                if (slot.pattern != null) {
-                    slot.pattern.dismiss();
-                    slot.pattern = null;
-                }
-                slot.frame.set(null);
-                message = "Launch requested for display " + slot.displayId
-                        + ". Android decides where the app opens.";
-            } catch (Exception error) {
-                message = "Android declined the launch: " + error.getClass().getSimpleName();
-            }
+                    if (next != previous) {
+                        releasePanel(previous);
+                        slots.set(index, next);
+                    }
+                    message = packageName + " opened on Android display " + next.displayId + ".";
+                });
+            });
         });
     }
 
+    public boolean isAppPanel(int index) {
+        Slot slot = slots.get(index);
+        return slot.owner != null && slot.displayId != Display.INVALID_DISPLAY;
+    }
+
+    public void panelTouch(int index, int x, int y, int ex, int ey, int duration) {
+        sendInput(index, (owner, id) -> owner.touch(index, id, x, y, ex, ey, duration));
+    }
+
+    public void panelKey(int index, int key) {
+        sendInput(index, (owner, id) -> owner.key(index, id, key));
+    }
+
+    public void panelText(int index, String text) {
+        sendInput(index, (owner, id) -> owner.typeText(index, id, text));
+    }
+
+    private interface PanelInput {
+        String send(IPanelService owner, int id) throws Exception;
+    }
+
+    private void sendInput(int index, PanelInput input) {
+        ui.post(() -> {
+            if (closed || pending[index]) return;
+            Slot slot = slots.get(index);
+            IPanelService owner = slot.owner;
+            int id = slot.displayId;
+            if (owner == null || id == Display.INVALID_DISPLAY) {
+                message = "Open an app in this panel first.";
+                return;
+            }
+            calls.execute(() -> {
+                try {
+                    String failure = input.send(owner, id);
+                    if (!failure.isEmpty()) message = failure;
+                } catch (Exception error) {
+                    message = "App input failed: " + describe(error);
+                }
+            });
+        });
+    }
+
+    private static String describe(Exception error) {
+        return error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
+    }
+
     public byte[] pollPanelFrame(int index) {
-        return slots[index].frame.getAndSet(null);
+        return slots.get(index).frame.getAndSet(null);
     }
 
     public void stopPanel(int index) {
         ui.post(() -> {
-            releasePanel(slots[index]);
+            if (pending[index]) return;
+            releasePanel(index, slots.get(index));
             message = "Virtual panel stopped.";
         });
     }
 
     public void close() {
         ui.post(() -> {
+            if (closed) return;
+            closed = true;
             stopOutputOnUi();
-            for (Slot slot : slots) releasePanel(slot);
+            for (int i = 0; i < SLOT_COUNT; i++) releasePanel(i, slots.get(i));
+            Shizuku.removeRequestPermissionResultListener(permission);
+            if (binding) {
+                try {
+                    Shizuku.unbindUserService(serviceArgs, connection, true);
+                } catch (RuntimeException ignored) {}
+            }
+            helper = null;
+            calls.shutdown();
         });
+    }
+
+    private void releasePanel(int index, Slot slot) {
+        IPanelService owner = slot.owner;
+        int id = slot.displayId;
+        if (owner != null && id != Display.INVALID_DISPLAY && !calls.isShutdown()) {
+            calls.execute(() -> {
+                try {
+                    owner.releasePanel(index, id);
+                } catch (Exception ignored) {}
+            });
+        }
+        releasePanel(slot);
     }
 
     private void releasePanel(Slot slot) {
@@ -248,6 +413,7 @@ public final class DisplayBridge {
         slot.pattern = null;
         slot.display = null;
         slot.reader = null;
+        slot.owner = null;
         slot.frame.set(null);
     }
 

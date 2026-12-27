@@ -97,9 +97,13 @@ func recenter() -> void:
 
 
 func panel_at(pixel: Vector2) -> int:
+	return int(panel_hit(pixel).z)
+
+
+func panel_hit(pixel: Vector2) -> Vector3:
 	var direction := camera.project_ray_normal(pixel)
 	var closest := INF
-	var picked := -1
+	var picked := Vector3(0, 0, -1)
 	for index in range(panels.size()):
 		var panel := panels[index]
 		var forward := panel.global_basis.z.normalized()
@@ -111,5 +115,5 @@ func panel_at(pixel: Vector2) -> int:
 		var distance := point.distance_to(camera.global_position)
 		if absf(local.x) <= PANEL_WIDTH / 2.0 and absf(local.y) <= PANEL_HEIGHT / 2.0 and distance < closest:
 			closest = distance
-			picked = index
+			picked = Vector3(local.x / PANEL_WIDTH + 0.5, 0.5 - local.y / PANEL_HEIGHT, index)
 	return picked

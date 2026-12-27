@@ -27,9 +27,11 @@ Set the monitor to extended desktop, drag the app window onto it and choose **Fu
 
 1. Select Left, Center, or Right in RayLiminal, then open **Displays → Start test panel**. Close the dialog. The selected panel should show a live Android clock. Repeat for other panels to exercise independent Android virtual displays.
 2. Connect a monitor or glasses to a phone with USB-C video output. Open **Displays → Refresh** and choose a display, then tap **Present on selected display**. The external screen receives the spatial scene while the phone keeps the controls. If Android only exposes mirroring, the list is empty.
-3. To test an installed app, start a test panel first, enter its Android package ID and tap **Try launch**. Android can reject the request or route the app to the phone, depending on the OS and app. This preview does not redirect touch, mouse, or keyboard input into third-party panels.
+3. For real apps, start Shizuku in ADB mode as usual. Tap **Connect Shizuku**, grant RayLiminal permission, then wait for **Shizuku connected**. RayLiminal uses the running service without a separate Wireless Debugging pairing.
+4. Select a panel, enter an installed app's package ID (for example, `com.android.settings`) and tap **Open app**. The dialog reports whether the selected package has a task on the intended display. Android and individual apps can still reject secondary-display launches.
+5. Enable **App touch mode** and close the dialog. Tap or swipe directly over a live app panel in the preview. Turn off the mode to drag the view again. The dialog also has **App Back**, **Enter**, and a **Send text** field for the focused app field.
 
-Virtual panels use Android's `VirtualDisplay` with an `ImageReader`. Separate external output uses an Android `Presentation`. External output attempts one frame copy per render tick. Virtual panels consume the newest available Android frame. Actual throughput depends on the device and the cost of reading back and copying the scene. It requires no root or Shizuku and does not change DeX settings. Disable DeX auto-start in Samsung settings if that option is available, then use the display chooser to check what Android exposes. Disconnecting the display ends its presentation. Linux and Windows still use the ordinary desktop preview.
+Virtual panels use Android's `VirtualDisplay` with an `ImageReader`. Separate external output uses an Android `Presentation`. External output attempts one frame copy per render tick. Virtual panels consume the newest available Android frame. Actual throughput depends on the device and the cost of reading back and copying the scene. Test panels and external output work without Shizuku. Real app panels use Shizuku in ADB mode without root. RayLiminal does not change DeX settings. Disable DeX auto-start in Samsung settings if that option is available, then use the display chooser to check what Android exposes. Disconnecting the display ends its presentation. Linux and Windows still use the ordinary desktop preview.
 
 ## Timing notes
 
@@ -51,7 +53,7 @@ Run without `--headless` on a graphical desktop or under Xvfb to also check that
 
 ## Build the test packages
 
-Use Godot 4.5.1 and its matching export templates. For the bridge-enabled APK, configure the Android SDK, JDK 17 and debug keystore in Godot. Set `ANDROID_SDK_ROOT` and `JAVA_HOME` in the shell. The script below compiles the Java bridge, adds it as a DEX file to Godot’s APK, then aligns and debug-signs the final package. Set `ANDROID_JAR` or `ANDROID_BUILD_TOOLS` if using SDK paths other than the platform 35 defaults. Windows test builds are unsigned.
+Use Godot 4.5.1 and its matching export templates. For the bridge-enabled APK, configure the Android SDK, JDK 17 and debug keystore in Godot. Set `ANDROID_SDK_ROOT` and `JAVA_HOME` in the shell. Install the matching Godot Android build template, Android SDK Platform 35, Build Tools 35.0.0 and NDK 28.1.13356709. The script adds the native bridge, the Shizuku provider and its pinned libraries to the generated Gradle project, then exports the debug-signed ARM64 APK. Windows test builds are unsigned.
 
 ```sh
 mkdir -p dist
