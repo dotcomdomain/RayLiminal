@@ -1,0 +1,487 @@
+extends Control
+
+const Workspace = preload("res://spatial_workspace.gd")
+const DemoPanel = preload("res://demo_panel.gd")
+const PoseSimulator = preload("res://pose_simulator.gd")
+const LAYOUT_FIELDS := ["Side °", "Height °", "Distance", "Size", "Yaw °", "Pitch °", "Roll °"]
+const PANEL_NAMES := ["Left", "Center", "Right"]
+var settings_path := "user://layout.cfg"
+
+var workspace := Workspace.new()
+var preview := SubViewportContainer.new()
+var scene := SubViewport.new()
+var demo_textures: Array[ViewportTexture] = []
+var selected := OptionButton.new()
+var image_picker := FileDialog.new()
+var status := Label.new()
+var source_names := ["Demo", "Demo", "Demo"]
+var fullscreen := Button.new()
+var angles := Vector2.ZERO
+var drag_distance := 0.0
+var look_touch := -1
+var editing := CheckButton.new()
+var inspector := GridContainer.new()
+var layout_fields: Array[SpinBox] = []
+var spacing := HSlider.new()
+var save_timer := Timer.new()
+var sweep := CheckButton.new()
+var rate_choice := OptionButton.new()
+var simulator := PoseSimulator.new()
+var last_status_time := 0.0
+var last_motion_tick := 0
+
+
+func _ready() -> void:
+	var testing := "--smoke-test" in OS.get_cmdline_user_args()
+	if testing:
+		settings_path = "user://smoke-layout-%d.cfg" % Time.get_ticks_usec()
+	theme = _build_theme()
+	var stack := VBoxContainer.new()
+	stack.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	stack.add_theme_constant_override("separation", 0)
+	add_child(stack)
+
+	var header := _bar(stack)
+	var heading := Label.new()
+	heading.text = "RayLiminal"
+	heading.add_theme_font_size_override("font_size", 24)
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(heading)
+	sweep.text = "Motion sweep"
+	sweep.toggled.connect(_set_sweep)
+	header.add_child(sweep)
+	for hz in PoseSimulator.RATES:
+		rate_choice.add_item("%d Hz mock" % hz, hz)
+	rate_choice.select(PoseSimulator.RATES.find(simulator.rate))
+	rate_choice.item_selected.connect(_set_rate)
+	header.add_child(rate_choice)
+	_button(header, "Recenter", _recenter)
+	fullscreen.text = "Fullscreen"
+	fullscreen.pressed.connect(_toggle_fullscreen)
+	header.add_child(fullscreen)
+
+	preview.stretch = true
+	preview.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	preview.mouse_default_cursor_shape = Control.CURSOR_DRAG
+	preview.gui_input.connect(_look_input)
+	stack.add_child(preview)
+	scene.handle_input_locally = false
+	scene.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	preview.add_child(scene)
+	scene.add_child(workspace)
+	_add_demo_textures()
+
+	var footer := _bar(stack)
+	for panel_name in PANEL_NAMES:
+		selected.add_item(panel_name)
+	selected.select(1)
+	selected.item_selected.connect(func(_index: int) -> void: _refresh_inspector())
+	footer.add_child(selected)
+	_button(footer, "Open image", _open_image)
+	_button(footer, "Demo", _restore_demo)
+	editing.text = "Edit panels"
+	editing.toggled.connect(_set_editing)
+	footer.add_child(editing)
+	_button(footer, "Reset layout", _reset_layout)
+	var inspector_row := _bar(stack)
+	inspector_row.add_child(inspector)
+	inspector.columns = LAYOUT_FIELDS.size()
+	inspector.add_theme_constant_override("h_separation", 10)
+	for name in LAYOUT_FIELDS:
+		var label := Label.new()
+		label.text = name
+		inspector.add_child(label)
+	for field in range(LAYOUT_FIELDS.size()):
+		var input := SpinBox.new()
+		input.min_value = Workspace.MIN_LAYOUT[field]
+		input.max_value = Workspace.MAX_LAYOUT[field]
+		input.step = 0.05 if field in [2, 3] else 1.0
+		input.custom_minimum_size.x = 75
+		input.value_changed.connect(_change_field.bind(field))
+		layout_fields.append(input)
+		inspector.add_child(input)
+	inspector_row.visible = false
+	editing.toggled.connect(func(enabled: bool) -> void: inspector_row.visible = enabled)
+	_bar(stack).add_child(status)
+
+	image_picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	image_picker.access = FileDialog.ACCESS_FILESYSTEM
+	image_picker.use_native_dialog = true
+	image_picker.filters = PackedStringArray(["*.png, *.jpg, *.jpeg, *.webp; Images"])
+	image_picker.file_selected.connect(_load_image)
+	add_child(image_picker)
+	spacing.min_value = 42.0
+	spacing.max_value = 67.0
+	spacing.step = 1.0
+	spacing.custom_minimum_size.x = 90
+	spacing.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	spacing.tooltip_text = "Angle between adjacent panels"
+	save_timer.one_shot = true
+	save_timer.wait_time = 0.3
+	save_timer.timeout.connect(_save_layout)
+	add_child(save_timer)
+	_load_layout()
+	spacing.value_changed.connect(_set_spacing)
+	var spacing_label := Label.new()
+	spacing_label.text = "Spacing"
+	footer.add_child(spacing_label)
+	footer.add_child(spacing)
+	_refresh_inspector()
+	if testing:
+		_smoke_test.call_deferred()
+
+
+func _add_demo_textures() -> void:
+	for index in range(PANEL_NAMES.size()):
+		var surface := SubViewport.new()
+		surface.disable_3d = true
+		surface.size = DemoPanel.SURFACE
+		surface.render_target_update_mode = SubViewport.UPDATE_ONCE
+		var demo := DemoPanel.new()
+		demo.panel_index = index
+		surface.add_child(demo)
+		add_child(surface)
+		var texture := surface.get_texture()
+		demo_textures.append(texture)
+		workspace.set_panel_texture(index, texture)
+
+
+func _bar(stack: VBoxContainer) -> HBoxContainer:
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 16)
+	margin.add_theme_constant_override("margin_right", 16)
+	margin.add_theme_constant_override("margin_top", 8)
+	margin.add_theme_constant_override("margin_bottom", 8)
+	stack.add_child(margin)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	margin.add_child(row)
+	return row
+
+
+func _button(row: HBoxContainer, caption: String, action: Callable) -> void:
+	var button := Button.new()
+	button.text = caption
+	button.pressed.connect(action)
+	row.add_child(button)
+
+
+func _build_theme() -> Theme:
+	var result := Theme.new()
+	result.default_font_size = 16
+	for type in [&"Button", &"OptionButton"]:
+		for state in [&"normal", &"hover", &"pressed"]:
+			var box := StyleBoxFlat.new()
+			box.bg_color = Color("#24394a") if state != &"normal" else Color("#172635")
+			box.set_corner_radius_all(8)
+			box.content_margin_left = 13
+			box.content_margin_right = 13
+			box.content_margin_top = 10
+			box.content_margin_bottom = 10
+			result.set_stylebox(state, type, box)
+	result.set_color(&"font_color", &"Label", Color("#deecfa"))
+	return result
+
+
+func _look_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			drag_distance = 0.0
+			if editing.button_pressed:
+				_select_at(event.position)
+		elif drag_distance <= 4.0:
+			_select_at(event.position)
+		preview.accept_event()
+	elif event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
+		_drag(event.relative)
+		preview.accept_event()
+
+
+func _input(event: InputEvent) -> void:
+	# Touch input arrives at the window. Convert it to preview coordinates before picking.
+	if event is InputEventScreenTouch:
+		if event.pressed and look_touch == -1 and preview.get_global_rect().has_point(event.position):
+			look_touch = event.index
+			drag_distance = 0.0
+			if editing.button_pressed:
+				_select_at(event.position - preview.global_position)
+			get_viewport().set_input_as_handled()
+		elif not event.pressed and event.index == look_touch:
+			look_touch = -1
+			if drag_distance <= 4.0 and not event.canceled and preview.get_global_rect().has_point(event.position):
+				_select_at(event.position - preview.global_position)
+			get_viewport().set_input_as_handled()
+	elif event is InputEventScreenDrag and event.index == look_touch:
+		_drag(event.relative)
+		get_viewport().set_input_as_handled()
+
+
+func _select_at(pixel: Vector2) -> void:
+	var hit := workspace.panel_at(pixel)
+	if hit >= 0:
+		selected.select(hit)
+		_refresh_inspector()
+
+
+func _drag(relative: Vector2) -> void:
+	drag_distance += relative.length()
+	if editing.button_pressed:
+		var index := selected.selected
+		var values := workspace.layouts[index].duplicate()
+		values[0] += relative.x * 0.14
+		values[1] -= relative.y * 0.14
+		workspace.set_layout(index, values)
+		_refresh_inspector()
+		save_timer.start()
+	else:
+		_rotate(relative * -0.22)
+
+
+func _process(_delta: float) -> void:
+	if not sweep.button_pressed:
+		return
+	var now := Time.get_ticks_usec()
+	var elapsed := float(now - last_motion_tick) / 1000000.0
+	last_motion_tick = now
+	if simulator.advance(elapsed) > 0:
+		workspace.set_head_pose(simulator.pose)
+	if simulator.elapsed - last_status_time >= 0.25:
+		last_status_time = simulator.elapsed
+		_update_status()
+
+
+func _set_sweep(enabled: bool) -> void:
+	simulator.reset(simulator.rate)
+	last_status_time = 0.0
+	last_motion_tick = Time.get_ticks_usec()
+	angles = Vector2.ZERO
+	workspace.set_head_pose(Quaternion.IDENTITY)
+	workspace.recenter()
+	if enabled and editing.button_pressed:
+		editing.button_pressed = false
+	_update_status()
+
+
+func _set_rate(index: int) -> void:
+	simulator.reset(rate_choice.get_item_id(index))
+	last_status_time = 0.0
+	last_motion_tick = Time.get_ticks_usec()
+	angles = Vector2.ZERO
+	workspace.set_head_pose(Quaternion.IDENTITY)
+	workspace.recenter()
+	_update_status()
+
+
+func _rotate(degrees: Vector2) -> void:
+	if sweep.button_pressed:
+		sweep.button_pressed = false
+	angles.x = wrapf(angles.x + degrees.x, -180.0, 180.0)
+	angles.y = clampf(angles.y + degrees.y, -50.0, 50.0)
+	var yaw := Quaternion(Vector3.UP, deg_to_rad(angles.x))
+	var pitch := Quaternion(Vector3.RIGHT, deg_to_rad(angles.y))
+	workspace.set_head_pose(yaw * pitch)
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not event is InputEventKey or not event.pressed:
+		return
+	match event.physical_keycode:
+		KEY_A: _rotate(Vector2(4, 0))
+		KEY_D: _rotate(Vector2(-4, 0))
+		KEY_W: _rotate(Vector2(0, 4))
+		KEY_S: _rotate(Vector2(0, -4))
+		KEY_R:
+			if not event.echo: _recenter()
+		KEY_F11:
+			if not event.echo: _toggle_fullscreen()
+		KEY_ESCAPE:
+			if get_window().mode == Window.MODE_FULLSCREEN: _toggle_fullscreen()
+		_: return
+	get_viewport().set_input_as_handled()
+
+
+func _recenter() -> void:
+	if sweep.button_pressed:
+		workspace.recenter()
+		return
+	# For the simulated pose adapter, reset its input to the nominal straight-ahead pose.
+	angles = Vector2.ZERO
+	workspace.set_head_pose(Quaternion.IDENTITY)
+	workspace.recenter()
+
+
+func _toggle_fullscreen() -> void:
+	var window := get_window()
+	var entering := window.mode != Window.MODE_FULLSCREEN
+	window.mode = Window.MODE_FULLSCREEN if entering else Window.MODE_WINDOWED
+	fullscreen.text = "Exit fullscreen" if entering else "Fullscreen"
+
+
+func _update_status() -> void:
+	var instruction := "Drag to move panel · WASD to look" if editing.button_pressed else "Drag or use WASD to look"
+	if sweep.button_pressed:
+		instruction = "%d simulated samples · %d FPS" % [simulator.samples, Engine.get_frames_per_second()]
+	status.text = "%s: %s  ·  %s" % [PANEL_NAMES[selected.selected], source_names[selected.selected], instruction]
+
+
+func _refresh_inspector() -> void:
+	for field in range(layout_fields.size()):
+		layout_fields[field].set_value_no_signal(workspace.layouts[selected.selected][field])
+	_update_status()
+
+
+func _set_editing(enabled: bool) -> void:
+	if enabled and sweep.button_pressed:
+		sweep.button_pressed = false
+	_update_status()
+
+
+func _change_field(value: float, field: int) -> void:
+	workspace.set_layout_value(selected.selected, field, value)
+	save_timer.start()
+
+
+func _reset_layout() -> void:
+	spacing.set_value_no_signal(47.0)
+	workspace.set_spacing(spacing.value)
+	workspace.reset_layout()
+	_refresh_inspector()
+	_save_layout()
+
+
+func _open_image() -> void:
+	image_picker.popup_centered_ratio(0.85)
+
+
+func _load_image(path: String) -> void:
+	var image := Image.load_from_file(path)
+	if image == null or image.is_empty():
+		status.text = "This image could not be opened."
+		return
+	var size := Vector2i(1920, 1080)
+	var fit := minf(float(size.x) / image.get_width(), float(size.y) / image.get_height())
+	var fitted := (Vector2(image.get_size()) * fit).round()
+	image.resize(maxi(1, int(fitted.x)), maxi(1, int(fitted.y)), Image.INTERPOLATE_LANCZOS)
+	image.convert(Image.FORMAT_RGBA8)
+	var frame := Image.create_empty(size.x, size.y, false, Image.FORMAT_RGBA8)
+	frame.fill(Color.BLACK)
+	frame.blend_rect(image, Rect2i(Vector2i.ZERO, image.get_size()), (size - image.get_size()) / 2)
+	workspace.set_panel_texture(selected.selected, ImageTexture.create_from_image(frame))
+	source_names[selected.selected] = "Local image"
+	_update_status()
+
+
+func _restore_demo() -> void:
+	workspace.set_panel_texture(selected.selected, demo_textures[selected.selected])
+	source_names[selected.selected] = "Demo"
+	_update_status()
+
+
+func _load_layout() -> void:
+	var config := ConfigFile.new()
+	config.load(settings_path)
+	spacing.value = float(config.get_value("workspace", "spacing", 47.0))
+	workspace.set_spacing(spacing.value)
+	for index in range(PANEL_NAMES.size()):
+		var values: Variant = config.get_value("panels", PANEL_NAMES[index], PackedFloat32Array())
+		if values is PackedFloat32Array:
+			workspace.set_layout(index, values)
+
+
+func _set_spacing(value: float) -> void:
+	workspace.set_spacing(value)
+	save_timer.start()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and not save_timer.is_stopped():
+		_save_layout()
+
+
+func _save_layout() -> void:
+	save_timer.stop()
+	var config := ConfigFile.new()
+	config.set_value("workspace", "spacing", spacing.value)
+	for index in range(PANEL_NAMES.size()):
+		config.set_value("panels", PANEL_NAMES[index], workspace.layouts[index])
+	if config.save(settings_path) != OK:
+		status.text = "Layout could not be saved."
+
+
+func _smoke_test() -> void:
+	await get_tree().process_frame
+	var center := Vector2(scene.size) / 2.0
+	var straight := workspace.panel_at(center) == 1
+	var side_angle := atan2(workspace.panels[0].position.x, -workspace.panels[0].position.z)
+	_rotate(Vector2(-rad_to_deg(side_angle), 0))
+	var left := workspace.panel_at(center) == 0
+	_recenter()
+	var reset := workspace.panel_at(center) == 1
+	var test_image := Image.create_empty(32, 64, false, Image.FORMAT_RGBA8)
+	test_image.fill(Color.DARK_CYAN)
+	var test_path := "user://smoke-image-%d.png" % Time.get_ticks_usec()
+	var saved := test_image.save_png(test_path) == OK
+	_load_image(test_path)
+	var loaded: bool = source_names[1] == "Local image" and workspace.materials[1].albedo_texture is ImageTexture
+	_restore_demo()
+	var restored := workspace.materials[1].albedo_texture == demo_textures[1]
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(test_path))
+	var edited := _test_layout(center)
+	var timed := _test_sample_rates()
+	var rendered := true
+	if DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		var frame := scene.get_texture().get_image()
+		var pixel := frame.get_pixel(frame.get_width() / 2, frame.get_height() / 2)
+		var corner := frame.get_pixel(0, 0)
+		rendered = Vector3(pixel.r, pixel.g, pixel.b).distance_to(Vector3(corner.r, corner.g, corner.b)) > 0.04
+	var passed: bool = straight and left and reset and saved and loaded and restored and edited and timed and rendered
+	print("RayLiminal smoke test: ", "passed" if passed else [straight, left, reset, saved, loaded, restored, edited, timed, rendered])
+	get_tree().quit(0 if passed else 1)
+
+
+
+func _test_layout(center: Vector2) -> bool:
+	editing.button_pressed = true
+	var before := workspace.panels[1].position
+	_drag(Vector2(100, -50))
+	layout_fields[2].value = 3.0
+	layout_fields[3].value = 1.5
+	layout_fields[4].value = 18.0
+	layout_fields[5].value = -12.0
+	layout_fields[6].value = 25.0
+	var panel := workspace.panels[1]
+	var pose_matches := panel.position.distance_to(before) > 0.5 and is_equal_approx(panel.position.length(), 3.0)
+	var size_matches := is_equal_approx(panel.scale.x, 1.5)
+	var rotated := absf(panel.global_basis.x.y) > 0.1
+	var picked := workspace.panel_at(workspace.camera.unproject_position(panel.position)) == 1
+	var expected := workspace.layouts[1].duplicate()
+	_save_layout()
+	workspace.reset_layout()
+	_load_layout()
+	var restored := workspace.layouts[1] == expected
+	_reset_layout()
+	editing.button_pressed = false
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(settings_path))
+	return pose_matches and size_matches and rotated and picked and restored and workspace.panel_at(center) == 1
+
+
+func _test_sample_rates() -> bool:
+	var clock := PoseSimulator.new()
+	for hz in PoseSimulator.RATES:
+		for fps in [30, 60, 120]:
+			clock.reset(hz)
+			var count := 0
+			for frame in range(fps):
+				count += clock.advance(1.0 / fps)
+			if count != hz or not clock.pose.is_equal_approx(PoseSimulator.attitude(1.0)):
+				return false
+			if clock.advance(0.0) != 0:
+				return false
+	_set_rate(PoseSimulator.RATES.find(118))
+	sweep.button_pressed = true
+	last_motion_tick -= 500000
+	_process(0.0)
+	var moved := workspace.camera.quaternion.angle_to(Quaternion.IDENTITY) > 0.2
+	sweep.button_pressed = false
+	return moved
