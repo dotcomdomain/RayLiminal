@@ -1,0 +1,58 @@
+extends Window
+## A native window with its own camera viewing the shared spatial world.
+
+var source: Camera3D
+var output_camera := Camera3D.new()
+
+
+func _ready() -> void:
+	process_priority = 100
+	add_child(output_camera)
+	output_camera.make_current()
+	close_requested.connect(stop)
+	window_input.connect(_handle_input)
+	set_process(false)
+
+
+func present(preview: Viewport, screen: int) -> void:
+	source = preview.get_camera_3d()
+	if source == null:
+		return
+	hide()
+	world_3d = preview.find_world_3d()
+	mode = Window.MODE_WINDOWED
+	borderless = true
+	initial_position = Window.WINDOW_INITIAL_POSITION_ABSOLUTE
+	position = DisplayServer.screen_get_position(screen)
+	size = DisplayServer.screen_get_size(screen)
+	_sync_camera()
+	show()
+	# Position the native window before entering fullscreen on its monitor.
+	current_screen = screen
+	mode = Window.MODE_FULLSCREEN
+	set_process(true)
+
+
+func stop() -> void:
+	hide()
+	set_process(false)
+	source = null
+	world_3d = null
+
+
+func _process(_delta: float) -> void:
+	if not is_instance_valid(source):
+		stop()
+		return
+	_sync_camera()
+
+
+func _sync_camera() -> void:
+	output_camera.global_transform = source.global_transform
+	output_camera.keep_aspect = source.keep_aspect
+	output_camera.set_perspective(source.fov, source.near, source.far)
+
+
+func _handle_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+		stop()

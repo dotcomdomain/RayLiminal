@@ -1,6 +1,7 @@
 extends "res://display_panels.gd"
 
 const PANEL_SIZE := Vector2i(960, 540)
+const SpatialOutput = preload("res://spatial_output.gd")
 const HELPER := "res://linux_bridge/panel_host.py"
 
 var menu := AcceptDialog.new()
@@ -8,6 +9,7 @@ var command := LineEdit.new()
 var status := Label.new()
 var touch := CheckButton.new()
 var screens := OptionButton.new()
+var spatial_output := SpatialOutput.new()
 var instance_dir := ""
 var pid := -1
 var request_id := 0
@@ -29,7 +31,12 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 	contents.add_child(output)
 	screens.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	output.add_child(screens)
-	add_button(output, "Fullscreen on display", _present)
+	add_button(output, "Present 3D scene", _present)
+	add_button(output, "Stop output", spatial_output.stop)
+	spatial_output.title = "RayLiminal Spatial Output"
+	spatial_output.visible = false
+	spatial_output.force_native = true
+	add_child(spatial_output)
 	var row := HBoxContainer.new()
 	contents.add_child(row)
 	command.placeholder_text = "Linux app command, e.g. xterm"
@@ -53,18 +60,20 @@ func open_menu() -> void:
 		var size := DisplayServer.screen_get_size(index)
 		screens.add_item("Display %d · %d × %d" % [index + 1, size.x, size.y], index)
 	if screens.item_count > 0:
-		screens.select(clampi(get_window().current_screen, 0, screens.item_count - 1))
+		var control_screen := get_window().current_screen
+		var suggested := (control_screen + 1) % screens.item_count
+		if spatial_output.visible:
+			suggested = spatial_output.current_screen
+		screens.select(clampi(suggested, 0, screens.item_count - 1))
 	menu.popup_centered()
 
 
 func _present() -> void:
 	var target := screens.get_selected_id()
-	if target < 0:
+	if target < 0 or target >= DisplayServer.get_screen_count():
 		return
-	var window := get_window()
-	window.current_screen = target
-	window.mode = Window.MODE_FULLSCREEN
 	menu.hide()
+	spatial_output.present(preview, target)
 
 
 func _ensure_backend() -> bool:

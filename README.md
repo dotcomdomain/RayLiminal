@@ -39,7 +39,7 @@ Install Python 3, Xvfb, and the X11 and XTest runtime libraries. On Debian or Ub
 
 1. Pick **Left**, **Center**, or **Right**, then open **Displays**. Enter an app command such as `xterm` and select **Open app**.
 2. Enable **App input mode** to click, drag, and type in the selected live panel. Turn it off to look around with the mouse. Use **Stop panel** to close the selected private display and its app.
-3. To show RayLiminal on glasses or a monitor that Linux already detects, choose it in the **Displays** menu and use **Fullscreen on display**.
+3. To show RayLiminal on glasses or a monitor that Linux already detects, choose it in the **Displays** menu and use **Present 3D scene**. The selected monitor gets a separate fullscreen 3D window while the controls stay in the main window. Use **Stop output** in the controls or press Escape in the output window to close it.
 
 Each live panel is a private Xvfb display. This works when RayLiminal itself is running on X11 or Wayland, as long as the launched app supports X11. These displays don't appear as monitors in GNOME or KDE, and existing windows cannot be dragged into them. Supported Chromium and Firefox launch commands get separate temporary profiles by default. Other single-instance apps may open an existing process elsewhere. RayLiminal removes its temporary display directories on exit.
 
