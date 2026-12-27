@@ -1,5 +1,6 @@
 extends Control
 
+const AndroidDisplays = preload("res://android_displays.gd")
 const Workspace = preload("res://spatial_workspace.gd")
 const DemoPanel = preload("res://demo_panel.gd")
 const PoseSimulator = preload("res://pose_simulator.gd")
@@ -70,6 +71,11 @@ func _ready() -> void:
 	preview.add_child(scene)
 	scene.add_child(workspace)
 	_add_demo_textures()
+	if OS.get_name() == "Android":
+		var android_displays := AndroidDisplays.new()
+		add_child(android_displays)
+		android_displays.setup(scene, func() -> int: return selected.selected, _show_android_frame, _restore_panel)
+		_button(header, "Displays", android_displays.open_menu)
 
 	var footer := _bar(stack)
 	for panel_name in PANEL_NAMES:
@@ -371,10 +377,23 @@ func _load_image(path: String) -> void:
 	_update_status()
 
 
+func _show_android_frame(index: int, texture: Texture2D) -> void:
+	workspace.set_panel_texture(index, texture)
+	if source_names[index] != "Android display":
+		source_names[index] = "Android display"
+		if selected.selected == index:
+			_update_status()
+
+
 func _restore_demo() -> void:
-	workspace.set_panel_texture(selected.selected, demo_textures[selected.selected])
-	source_names[selected.selected] = "Demo"
-	_update_status()
+	_restore_panel(selected.selected)
+
+
+func _restore_panel(index: int) -> void:
+	workspace.set_panel_texture(index, demo_textures[index])
+	source_names[index] = "Demo"
+	if selected.selected == index:
+		_update_status()
 
 
 func _load_layout() -> void:

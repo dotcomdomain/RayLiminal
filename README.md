@@ -23,6 +23,14 @@ godot --path .
 
 Set the monitor to extended desktop, drag the app window onto it and choose **Fullscreen**. Move the view with a mouse or turn on **Motion sweep** to see perspective and the panels staying at their virtual locations. The preview produces one camera image. It can show perspective and rotation on any conventional display. It does not output separate left- and right-eye images.
 
+## Android display preview
+
+1. Select Left, Center, or Right in RayLiminal, then open **Displays → Start test panel**. Close the dialog. The selected panel should show a live Android clock. Repeat for other panels to exercise independent Android virtual displays.
+2. Connect a monitor or glasses to a phone with USB-C video output. Open **Displays → Refresh** and choose a display, then tap **Present on selected display**. The external screen receives the spatial scene while the phone keeps the controls. If Android only exposes mirroring, the list is empty.
+3. To test an installed app, start a test panel first, enter its Android package ID and tap **Try launch**. Android can reject the request or route the app to the phone, depending on the OS and app. This preview does not redirect touch, mouse, or keyboard input into third-party panels.
+
+Virtual panels use Android's `VirtualDisplay` with an `ImageReader`. Separate external output uses an Android `Presentation`. This preview copies rendered pixels at up to 15 updates per second. It requires no root or Shizuku and does not change DeX settings. Disable DeX auto-start in Samsung settings if that option is available, then use the display chooser to check what Android exposes. Disconnecting the display ends its presentation. Linux and Windows still use the ordinary desktop preview.
+
 ## Timing notes
 
 RayNeo specifies [120 Hz in 2D and 60 Hz in 3D](https://www.rayneo.com/blogs/news/rayneo-gt-max-refresh-rate-ppd-explained) for panel refresh. The GT Max USB IMU delivery rate and latency are unverified. [RayNeo Spatial reports about 118 Hz](https://github.com/william2535/ray-neo-fix/releases) for the Air 4 Pro on one setup. The other rates are simulation scenarios. The simulated timeline advances independently of the display refresh. Each render frame uses the most recent simulated pose. It does not simulate USB transport or benchmark motion-to-photon latency.
@@ -31,7 +39,7 @@ RayNeo specifies [120 Hz in 2D and 60 Hz in 3D](https://www.rayneo.com/blogs/new
 
 `spatial_workspace.gd` owns the panel placement, perspective camera, and hit testing. It accepts textures and a quaternion in Godot coordinates. Rendering can respond to new head orientation while reusing the same panel textures. `main.gd` supplies simulated pose and panel sources. Godot presents the resulting image in the app's window.
 
-This build has demo content and local images. Live capture, display creation, GT/GT Max USB motion data, glasses controls, and firmware features still need native integrations. The first version uses a shared Godot UI and renderer. Godot can export that project for Linux, Windows, macOS, Android, and iOS. Platform export and device testing are pending.
+The Godot renderer is shared across platforms. Android has an experimental virtual display and external presentation bridge. Desktop virtual monitors, GT/GT Max USB motion data, glasses controls, and firmware features still need native integrations.
 
 ## Smoke test
 
@@ -43,11 +51,11 @@ Run without `--headless` on a graphical desktop or under Xvfb to also check that
 
 ## Build the test packages
 
-Use Godot 4.5.1 and its matching export templates. Configure the Android SDK, JDK and debug keystore in Godot's editor settings for the APK. The Android test package is signed with a debug key. Windows test builds are unsigned.
+Use Godot 4.5.1 and its matching export templates. For the bridge-enabled APK, configure the Android SDK, JDK 17 and debug keystore in Godot. Set `ANDROID_SDK_ROOT` and `JAVA_HOME` in the shell. The script below compiles the Java bridge, adds it as a DEX file to Godot’s APK, then aligns and debug-signs the final package. Set `ANDROID_JAR` or `ANDROID_BUILD_TOOLS` if using SDK paths other than the platform 35 defaults. Windows test builds are unsigned.
 
 ```sh
 mkdir -p dist
 godot --headless --path . --export-release "Linux x86_64" dist/RayLiminal.x86_64
 godot --headless --path . --export-release "Windows x86_64" dist/RayLiminal.exe
-godot --headless --path . --export-debug Android dist/RayLiminal.apk
+./android_bridge/build-apk.sh
 ```
