@@ -4,6 +4,8 @@
 
 RayLiminal is a standalone Godot 4.5 app prototype for viewing three panels in a 3DoF workspace. The demo uses simulated head rotation and runs without glasses. It is a separate project from the RayNeoPlus browser workbench.
 
+<img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/d48eb02f-23d7-43e8-bfa8-bea88d40b5a1" />
+
 ## Run
 
 Import `project.godot` in Godot 4.5 and press F6 from the main scene or F5 from any scene. From the RayLiminal project directory you can also run:
