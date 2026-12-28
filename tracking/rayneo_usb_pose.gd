@@ -1,6 +1,6 @@
 extends RefCounted
 
-const Imu = preload("res://rayneo_imu.gd")
+const Imu = preload("res://tracking/rayneo_imu.gd")
 const TIMEOUT_MS := 3000
 
 var imu := Imu.new()
@@ -14,6 +14,17 @@ var stage := 0
 var deadline := 0
 var last_pose_ms := -1
 var message := ""
+var message_args: Array = []
+
+
+func localized_message() -> String:
+	var template := tr(message)
+	return template if message_args.is_empty() else template % message_args
+
+
+func _show_status(template: String, args: Array = []) -> void:
+	message = template
+	message_args = args
 
 
 func start() -> Error:
@@ -25,23 +36,23 @@ func start() -> Error:
 				java = wrapper.RayNeoUsb(Engine.get_singleton("AndroidRuntime").getActivity())
 				java.start()
 				return OK
-		message = "Android USB tracking bridge unavailable."
+		_show_status("Android USB tracking bridge unavailable.")
 		return ERR_UNAVAILABLE
 
 	var helper := OS.get_executable_path().get_base_dir().path_join("rayliminal-tracking.exe")
 	if not FileAccess.file_exists(helper):
-		message = "Keep rayliminal-tracking.exe beside RayLiminal.exe."
+		_show_status("Keep rayliminal-tracking.exe beside RayLiminal.exe.")
 		return ERR_FILE_NOT_FOUND
 	var error := socket.bind(0, "127.0.0.1")
 	if error != OK:
-		message = "Cannot open the local tracking connection."
+		_show_status("Cannot open the local tracking connection.")
 		return error
 	if OS.create_process(helper, PackedStringArray([str(socket.get_local_port())])) < 0:
 		socket.close()
-		message = "Cannot start the Windows tracking helper."
+		_show_status("Cannot start the Windows tracking helper.")
 		return ERR_CANT_FORK
 	last_heartbeat = Time.get_ticks_msec()
-	message = "Starting Windows USB tracking…"
+	_show_status("Starting Windows USB tracking…")
 	return OK
 
 
@@ -78,12 +89,12 @@ func poll() -> Variant:
 			imu.board = frame[21]
 			if imu.board != Imu.GT and imu.board != Imu.GT_MAX:
 				stage = 4
-				message = "Unsupported RayNeo board 0x%02X." % imu.board
+				_show_status("Unsupported RayNeo board 0x%02X.", [imu.board])
 				break
 			_send(1)
 			stage = 2
 			deadline = now + TIMEOUT_MS
-			message = "Waiting for glasses IMU data…"
+			_show_status("Waiting for glasses IMU data…")
 		elif stage in [2, 3] and frame[1] == Imu.SAMPLE:
 			if stage == 3 and last_pose_ms >= 0 and now - last_pose_ms >= 1000:
 				imu.reset_motion()
@@ -94,15 +105,15 @@ func poll() -> Variant:
 				last_pose_ms = now
 				stage = 3
 				var model := "GT Max" if imu.board == Imu.GT_MAX else "GT"
-				message = "RayNeo %s tracking live · R to recenter" % model
+				_show_status("RayNeo %s tracking live · R to recenter", [model])
 	if stage in [1, 2] and now >= deadline:
-		message = "Glasses did not respond. Toggle tracking or reconnect USB."
+		_show_status("Glasses did not respond. Toggle tracking or reconnect USB.")
 	elif stage == 3 and not is_live():
 		# Wake notifications are firmware-dependent. Re-request the stream while connected.
 		if now >= deadline:
 			_send(1)
 			deadline = now + TIMEOUT_MS
-		message = "Glasses IMU paused · waiting for data"
+		_show_status("Glasses IMU paused · waiting for data")
 	return latest
 
 
@@ -114,13 +125,13 @@ func _connected(id: int) -> void:
 	stage = 1
 	deadline = Time.get_ticks_msec() + TIMEOUT_MS
 	_send(0)
-	message = "Identifying the RayNeo glasses…"
+	_show_status("Identifying the RayNeo glasses…")
 
 
 func _disconnected(state: String) -> void:
 	if session != -1:
 		_reset_session()
-	message = state
+	_show_status(state)
 
 
 func _reset_session() -> void:
@@ -135,7 +146,7 @@ func _reset() -> void:
 	peer_port = 0
 	next_ping = 0
 	last_heartbeat = -1
-	message = ""
+	_show_status("")
 
 
 func _send(command: int) -> void:

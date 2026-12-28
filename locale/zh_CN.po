@@ -1,0 +1,442 @@
+msgid ""
+msgstr ""
+"Language: zh_CN\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "%d Hz mock"
+msgstr "模拟 %d Hz"
+
+msgid "%d simulated samples · %d FPS"
+msgstr "%d 个模拟样本 · %d FPS"
+
+msgid "%s opened on Android display %s."
+msgstr "已打开 %s（Android 显示器 %s）。"
+
+msgid "Activity"
+msgstr "运行状态"
+
+msgid "Allow RayLiminal in the Shizuku permission dialog."
+msgstr "请在 Shizuku 权限对话框中允许 RayLiminal。"
+
+msgid "Allow USB access to the glasses. Toggle tracking to retry permission."
+msgstr "请允许访问眼镜的 USB 权限。关闭再开启追踪可重新请求权限。"
+
+msgid "Android USB host access is unavailable."
+msgstr "Android USB 主机访问不可用。"
+
+msgid "Android USB tracking bridge unavailable."
+msgstr "Android USB 追踪接口不可用。"
+
+msgid "Android app package, e.g. com.android.settings"
+msgstr "Android 应用包名，例如 com.android.settings"
+
+msgid "Android could not request USB access."
+msgstr "Android 无法请求 USB 访问权限。"
+
+msgid "Android displays"
+msgstr "Android 显示器"
+
+msgid "Android refused the external presentation: %s"
+msgstr "Android 拒绝了外接显示输出：%s"
+
+msgid "Android virtual display %s is active."
+msgstr "Android 虚拟显示器 %s 已启用。"
+
+msgid "Angle between adjacent panels"
+msgstr "相邻面板之间的夹角"
+
+msgid "App Back"
+msgstr "应用返回"
+
+msgid "App executable not found: %s. Install it or enter another command."
+msgstr "找不到应用程序 %s。请先安装该应用或输入其他命令。"
+
+msgid "App input failed: %s"
+msgstr "应用输入失败：%s"
+
+msgid "App input mode"
+msgstr "应用输入模式"
+
+msgid "App touch mode"
+msgstr "应用触控模式"
+
+msgid "Cannot listen for the XR driver on port 4242 (%s)."
+msgstr "无法在 4242 端口接收 XR 驱动数据（%s）。"
+
+msgid "Cannot open the RayNeo HID interface. Close other glasses apps."
+msgstr "无法打开 RayNeo HID 接口。请关闭其他眼镜应用。"
+
+msgid "Cannot open the RayNeo USB interface. Close other glasses apps."
+msgstr "无法打开 RayNeo USB 接口。请关闭其他眼镜应用。"
+
+msgid "Cannot open the local tracking connection."
+msgstr "无法建立本地追踪连接。"
+
+msgid "Cannot start the Windows tracking helper."
+msgstr "无法启动 Windows 追踪程序。"
+
+msgid "Center"
+msgstr "中间"
+
+msgid "Connect RayNeo GT or GT Max over USB."
+msgstr "请通过 USB 连接 RayNeo GT 或 GT Max。"
+
+msgid "Connect Shizuku"
+msgstr "连接 Shizuku"
+
+msgid "Connect a display or start a virtual panel."
+msgstr "请连接显示器或启动虚拟面板。"
+
+msgid "Connecting to Shizuku…"
+msgstr "正在连接 Shizuku…"
+
+msgid "Could not create the Linux display workspace."
+msgstr "无法创建 Linux 显示工作区。"
+
+msgid "Could not open app: %s"
+msgstr "无法打开应用：%s"
+
+msgid "Could not open the private X11 display."
+msgstr "无法打开专用 X11 显示器。"
+
+msgid "Could not prepare the Linux display worker."
+msgstr "无法初始化 Linux 显示服务。"
+
+msgid "Could not send the Linux display command."
+msgstr "无法发送 Linux 显示命令。"
+
+msgid "Could not submit the Linux display command."
+msgstr "无法提交 Linux 显示命令。"
+
+msgid "DEMO"
+msgstr "演示"
+
+msgid "Demo"
+msgstr "演示"
+
+msgid "Display %d · %d × %d"
+msgstr "显示器 %d · %d × %d"
+
+msgid "Display status"
+msgstr "显示状态"
+
+msgid "Displays"
+msgstr "显示器"
+
+msgid "Distance"
+msgstr "距离"
+
+msgid "Done"
+msgstr "完成"
+
+msgid "Drag or use WASD to look"
+msgstr "拖动或按 WASD 转动视角"
+
+msgid "Drag to look left and right"
+msgstr "拖动以向左或向右查看"
+
+msgid "Drag to move panel · WASD to look"
+msgstr "拖动以移动面板 · 按 WASD 转动视角"
+
+msgid "Edit panels"
+msgstr "编辑面板"
+
+msgid "Enter a Linux app command."
+msgstr "请输入 Linux 应用命令。"
+
+msgid "Enter an installed Android package ID."
+msgstr "请输入已安装的 Android 应用包名。"
+
+msgid "Enter"
+msgstr "回车"
+
+msgid "Exit fullscreen"
+msgstr "退出全屏"
+
+msgid "External output stopped."
+msgstr "外接显示输出已停止。"
+
+msgid "External presentation ended."
+msgstr "外接显示输出已结束。"
+
+msgid "Fullscreen"
+msgstr "全屏"
+
+msgid "Glasses IMU paused · waiting for data"
+msgstr "眼镜 IMU 已暂停 · 正在等待数据"
+
+msgid "Glasses did not respond. Toggle tracking or reconnect USB."
+msgstr "眼镜未响应。请关闭再开启追踪，或重新连接 USB。"
+
+msgid "Glasses tracking"
+msgstr "眼镜追踪"
+
+msgid "Height °"
+msgstr "垂直角度 °"
+
+msgid "Identifying the RayNeo glasses…"
+msgstr "正在识别 RayNeo 眼镜…"
+
+msgid "Images"
+msgstr "图片"
+
+msgid "Keep rayliminal-tracking.exe beside RayLiminal.exe."
+msgstr "请将 rayliminal-tracking.exe 和 RayLiminal.exe 放在同一文件夹。"
+
+msgid "Language"
+msgstr "语言"
+
+msgid "Layout              Three panels"
+msgstr "布局　　　三个面板"
+
+msgid "Layout could not be saved."
+msgstr "无法保存布局。"
+
+msgid "Left"
+msgstr "左侧"
+
+msgid "Linux app command, e.g. xterm"
+msgstr "Linux 应用命令，例如 xterm"
+
+msgid "Linux display backend ready."
+msgstr "Linux 显示服务已就绪。"
+
+msgid "Linux displays"
+msgstr "Linux 显示器"
+
+msgid "Live display"
+msgstr "实时画面"
+
+msgid "Local image"
+msgstr "本地图片"
+
+msgid "Looking for RayNeo glasses…"
+msgstr "正在查找 RayNeo 眼镜…"
+
+msgid "Motion sweep"
+msgstr "模拟头部转动"
+
+msgid "Native Android bridge unavailable"
+msgstr "Android 原生接口不可用"
+
+msgid "No separate display exposed by Android"
+msgstr "Android 未检测到独立显示器"
+
+msgid "Open an app in this panel first."
+msgstr "请先在此面板中打开应用。"
+
+msgid "Open app"
+msgstr "打开应用"
+
+msgid "Open image"
+msgstr "打开图片"
+
+msgid "Opening %s through Shizuku…"
+msgstr "正在通过 Shizuku 打开 %s…"
+
+msgid "Output             Preview window"
+msgstr "输出　　　预览窗口"
+
+msgid "Panel %d exited. See %s."
+msgstr "面板 %d 已退出。请查看 %s。"
+
+msgid "Panel %d running on %s."
+msgstr "面板 %d 正在 %s 上运行。"
+
+msgid "Panel %d stopped."
+msgstr "面板 %d 已关闭。"
+
+msgid "Pick a panel, then enter an X11 app command."
+msgstr "选择一个面板，然后输入 X11 应用命令。"
+
+msgid "Pitch °"
+msgstr "俯仰 °"
+
+msgid "Pose source     Simulation"
+msgstr "姿态来源　模拟"
+
+msgid "Present 3D scene"
+msgstr "输出 3D 场景"
+
+msgid "Present on selected display"
+msgstr "在所选显示器上输出"
+
+msgid "Presenting on %s"
+msgstr "正在向 %s 输出画面"
+
+msgid "Project files"
+msgstr "项目文件"
+
+msgid "Python 3 is required for Linux app panels."
+msgstr "Linux 应用面板需要 Python 3。"
+
+msgid "RayLiminal Spatial Output"
+msgstr "RayLiminal 空间画面输出"
+
+msgid "RayNeo %s tracking live · R to recenter"
+msgstr "RayNeo %s 正在追踪 · 按 R 重新居中"
+
+msgid "RayNeo USB command failed. Reconnecting…"
+msgstr "RayNeo USB 命令失败。正在重新连接…"
+
+msgid "RayNeo USB connection failed. Reconnecting…"
+msgstr "RayNeo USB 连接失败。正在重新连接…"
+
+msgid "RayNeo USB interface 5 is unavailable."
+msgstr "RayNeo USB 接口 5 不可用。"
+
+msgid "Recenter"
+msgstr "重新居中"
+
+msgid "Refresh"
+msgstr "刷新"
+
+msgid "Reset layout"
+msgstr "重置布局"
+
+msgid "Right"
+msgstr "右侧"
+
+msgid "Roll °"
+msgstr "滚转 °"
+
+msgid "Send text"
+msgstr "发送文本"
+
+msgid "Shizuku connected. Open an app in the selected panel."
+msgstr "Shizuku 已连接。请在所选面板中打开应用。"
+
+msgid "Shizuku connection failed: %s"
+msgstr "Shizuku 连接失败：%s"
+
+msgid "Shizuku disconnected. Check Shizuku and reconnect."
+msgstr "Shizuku 已断开。请检查 Shizuku 后重新连接。"
+
+msgid "Shizuku disconnected."
+msgstr "Shizuku 已断开。"
+
+msgid "Shizuku permission was declined."
+msgstr "Shizuku 授权已被拒绝。"
+
+msgid "Side °"
+msgstr "水平角度 °"
+
+msgid "Size"
+msgstr "大小"
+
+msgid "Spacing"
+msgstr "间距"
+
+msgid "Spatial workspace"
+msgstr "空间工作区"
+
+msgid "Start Shizuku in ADB mode, then tap Connect Shizuku."
+msgstr "请以 ADB 模式启动 Shizuku，然后点击「连接 Shizuku」。"
+
+msgid "Start test panel"
+msgstr "启动测试面板"
+
+msgid "Starting Windows USB tracking…"
+msgstr "正在启动 Windows USB 追踪…"
+
+msgid "Stop external output"
+msgstr "停止外接显示输出"
+
+msgid "Stop output"
+msgstr "停止输出"
+
+msgid "Stop panel"
+msgstr "关闭面板"
+
+msgid "Stop the current panel before launching another app in it."
+msgstr "请先关闭此面板，再在其中启动其他应用。"
+
+msgid "System language"
+msgstr "系统语言"
+
+msgid "Text for the focused app field"
+msgstr "输入到应用中当前选中的文本框"
+
+msgid "The Linux display worker is missing from this build."
+msgstr "此版本缺少 Linux 显示服务。"
+
+msgid "The Linux display worker stopped. Check that Python 3 is installed."
+msgstr "Linux 显示服务已停止。请检查是否安装了 Python 3。"
+
+msgid "The Shizuku panel service did not answer. Tap Connect to retry."
+msgstr "Shizuku 面板服务未响应。点击「连接 Shizuku」重试。"
+
+msgid "The selected external display is unavailable."
+msgstr "所选外接显示器不可用。"
+
+msgid "This build does not include the Android display bridge."
+msgstr "此版本缺少 Android 显示接口。"
+
+msgid "This image could not be opened."
+msgstr "无法打开此图片。"
+
+msgid "This preview needs Shizuku started through ADB or Wireless Debugging."
+msgstr "请通过 ADB 或无线调试启动 Shizuku。"
+
+msgid "Three-screen layout"
+msgstr "三屏布局"
+
+msgid "Touch is outside the virtual display."
+msgstr "触摸位置超出了虚拟显示器范围。"
+
+msgid "Unsupported RayNeo board 0x%02X."
+msgstr "不支持编号为 0x%02X 的 RayNeo 主板。"
+
+msgid "Unsupported Xvfb pixel format."
+msgstr "不支持此 Xvfb 像素格式。"
+
+msgid "Unsupported app key."
+msgstr "不支持此应用按键。"
+
+msgid "Use up to 160 letters, numbers or common punctuation."
+msgstr "请输入最多 160 个支持的字母、数字或常用标点。"
+
+msgid "Virtual display unavailable: %s"
+msgstr "虚拟显示器不可用：%s"
+
+msgid "Virtual panel stopped."
+msgstr "虚拟面板已关闭。"
+
+msgid "Waiting for XR driver pose on 127.0.0.1:4242"
+msgstr "正在等待 XR 驱动发送姿态数据（127.0.0.1:4242）"
+
+msgid "Waiting for glasses IMU data…"
+msgstr "正在等待眼镜的 IMU 数据…"
+
+msgid "Windows tracking helper stopped. Toggle tracking to restart it."
+msgstr "Windows 追踪程序已停止。关闭再开启追踪即可重启。"
+
+msgid "Workspace"
+msgstr "工作区"
+
+msgid "XR driver live · R to recenter"
+msgstr "XR 驱动已连接 · 按 R 重新居中"
+
+msgid "Xvfb did not start. See xvfb.log."
+msgstr "Xvfb 未启动。请查看 xvfb.log。"
+
+msgid "Xvfb is required for app panels. On Debian or Ubuntu, run: sudo apt install xvfb"
+msgstr "应用面板需要 Xvfb。在 Debian 或 Ubuntu 上运行 sudo apt install xvfb。"
+
+msgid "Xvfb stopped before opening a display. See xvfb.log."
+msgstr "Xvfb 在打开显示器之前已停止。请查看 xvfb.log。"
+
+msgid "Yaw °"
+msgstr "偏航 °"
+
+msgid "captures"
+msgstr "截图"
+
+msgid "device profiles"
+msgstr "设备配置"
+
+msgid "layouts"
+msgstr "布局"
+
+msgid "Language preference could not be saved."
+msgstr "无法保存语言设置。"

@@ -1,7 +1,7 @@
-extends "res://display_panels.gd"
+extends "res://displays/display_panels.gd"
 
 const PANEL_SIZE := Vector2i(960, 540)
-const SpatialOutput = preload("res://spatial_output.gd")
+const SpatialOutput = preload("res://displays/spatial_output.gd")
 const HELPER := "res://linux_bridge/panel_host.py"
 
 var menu := ColorRect.new()
@@ -85,7 +85,7 @@ func open_menu() -> void:
 	screens.clear()
 	for index in range(DisplayServer.get_screen_count()):
 		var size := DisplayServer.screen_get_size(index)
-		screens.add_item("Display %d · %d × %d" % [index + 1, size.x, size.y])
+		screens.add_item(tr("Display %d · %d × %d") % [index + 1, size.x, size.y])
 	screens.custom_minimum_size.y = 8 + 28 * clampi(screens.item_count, 1, 4)
 	if screens.item_count > 0:
 		var control_screen := get_window().current_screen
@@ -211,7 +211,10 @@ func _process(_delta: float) -> void:
 				restore_texture(index)
 				frame_ids[index] = 0
 		active = next
-		var message := str(state.get("message", ""))
+		var message := tr(str(state.get("message_template", state.get("message", ""))))
+		var args: Array = state.get("message_args", [])
+		if not args.is_empty():
+			message = message % args
 		if status.text != message:
 			status.text = message
 	for index: int in active:

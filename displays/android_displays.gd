@@ -1,4 +1,4 @@
-extends "res://display_panels.gd"
+extends "res://displays/display_panels.gd"
 
 const PANEL_SIZE := Vector2i(640, 360)
 
@@ -125,7 +125,10 @@ func _send_text() -> void:
 
 func _process(_delta: float) -> void:
 	if menu.visible:
-		var message := str(java.status())
+		var parts: PackedStringArray = java.status()
+		var message := tr(parts[0])
+		if parts.size() > 1:
+			message = message % Array(parts.slice(1)).map(func(value: String) -> String: return tr(value))
 		if status.text != message:
 			status.text = message
 	for index in range(captured.size()):

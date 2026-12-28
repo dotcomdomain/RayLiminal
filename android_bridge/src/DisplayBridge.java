@@ -54,14 +54,14 @@ public final class DisplayBridge {
         ui.post(() -> {
             if (closed) return;
             if (result == PackageManager.PERMISSION_GRANTED) connectOnUi();
-            else message = "Shizuku permission was declined.";
+            else report("Shizuku permission was declined.");
         });
     };
     private final ServiceConnection connection = new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName name, IBinder binder) {
             if (closed || !binding) return;
             helper = IPanelService.Stub.asInterface(binder);
-            message = "Shizuku connected. Open an app in the selected panel.";
+            report("Shizuku connected. Open an app in the selected panel.");
         }
 
         @Override public void onServiceDisconnected(ComponentName name) {
@@ -73,11 +73,11 @@ public final class DisplayBridge {
                     Slot slot = slots.get(i);
                     if (slot.owner != null) releasePanel(slot);
                 }
-                message = "Shizuku disconnected. Check Shizuku and reconnect.";
+                report("Shizuku disconnected. Check Shizuku and reconnect.");
             });
         }
     };
-    private volatile String message = "Connect a display or start a virtual panel.";
+    private volatile String[] message = {"Connect a display or start a virtual panel."};
     private volatile FrameView output;
     private Presentation presentation;
 
@@ -99,8 +99,15 @@ public final class DisplayBridge {
         Shizuku.addRequestPermissionResultListener(permission);
     }
 
-    public String status() {
+    public String[] status() {
         return message;
+    }
+
+    private void report(String template, String... values) {
+        String[] status = new String[values.length + 1];
+        status[0] = template;
+        System.arraycopy(values, 0, status, 1, values.length);
+        message = status;
     }
 
     public boolean isPresenting() {
@@ -132,7 +139,7 @@ public final class DisplayBridge {
             stopOutputOnUi();
             Display target = manager.getDisplay(id);
             if (target == null || !target.isValid() || !isExternalCandidate(target)) {
-                message = "The selected external display is unavailable.";
+                report("The selected external display is unavailable.");
                 return;
             }
             Presentation window = new Presentation(activity, target);
@@ -143,16 +150,16 @@ public final class DisplayBridge {
                 if (presentation == window) {
                     presentation = null;
                     output = null;
-                    message = "External presentation ended.";
+                    report("External presentation ended.");
                 }
             });
             try {
                 window.show();
                 presentation = window;
                 output = view;
-                message = "Presenting on " + target.getName();
+                report("Presenting on %s", target.getName());
             } catch (RuntimeException error) {
-                message = "Android refused the external presentation: " + error.getClass().getSimpleName();
+                report("Android refused the external presentation: %s", error.getClass().getSimpleName());
             }
         });
     }
@@ -166,7 +173,7 @@ public final class DisplayBridge {
         presentation = null;
         output = null;
         if (old != null) old.dismiss();
-        message = "External output stopped.";
+        report("External output stopped.");
     }
 
     public void presentFrame(byte[] pixels, int width, int height) {
@@ -201,10 +208,10 @@ public final class DisplayBridge {
                     slot.displayId = slot.display.getDisplay().getDisplayId();
                 }
                 showPattern(index, slot);
-                message = "Android virtual display " + slot.displayId + " is active.";
+                report("Android virtual display %s is active.", Integer.toString(slot.displayId));
             } catch (RuntimeException error) {
                 releasePanel(slots.get(index));
-                message = "Virtual display unavailable: " + error.getClass().getSimpleName();
+                report("Virtual display unavailable: %s", error.getClass().getSimpleName());
             }
         });
     }
@@ -242,21 +249,21 @@ public final class DisplayBridge {
         if (closed || helper != null) return;
         try {
             if (!Shizuku.pingBinder()) {
-                message = "Start Shizuku in ADB mode, then tap Connect Shizuku.";
+                report("Start Shizuku in ADB mode, then tap Connect Shizuku.");
                 return;
             }
             if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
-                message = "Allow RayLiminal in the Shizuku permission dialog.";
+                report("Allow RayLiminal in the Shizuku permission dialog.");
                 Shizuku.requestPermission(SHIZUKU_PERMISSION);
                 return;
             }
             if (Shizuku.getUid() != 2000) {
-                message = "This preview needs Shizuku started through ADB or Wireless Debugging.";
+                report("This preview needs Shizuku started through ADB or Wireless Debugging.");
                 return;
             }
             if (binding) return;
             binding = true;
-            message = "Connecting to Shizuku…";
+            report("Connecting to Shizuku…");
             Shizuku.bindUserService(serviceArgs, connection);
             ui.postDelayed(() -> {
                 if (!closed && binding && helper == null) {
@@ -264,12 +271,12 @@ public final class DisplayBridge {
                     try {
                         Shizuku.unbindUserService(serviceArgs, connection, true);
                     } catch (RuntimeException ignored) {}
-                    message = "The Shizuku panel service did not answer. Tap Connect to retry.";
+                    report("The Shizuku panel service did not answer. Tap Connect to retry.");
                 }
             }, 8000);
         } catch (RuntimeException error) {
             binding = false;
-            message = "Shizuku connection failed: " + describe(error);
+            report("Shizuku connection failed: %s", describe(error));
         }
     }
 
@@ -290,7 +297,7 @@ public final class DisplayBridge {
                 next.reader.setOnImageAvailableListener(reader -> readFrame(next, reader), ui);
             }
             pending[index] = true;
-            message = "Opening " + packageName + " through Shizuku…";
+            report("Opening %s through Shizuku…", packageName);
             calls.execute(() -> {
                 String failure;
                 try {
@@ -304,14 +311,17 @@ public final class DisplayBridge {
                     pending[index] = false;
                     if (closed || host != helper || !result.isEmpty()) {
                         if (next != previous) releasePanel(index, next);
-                        if (!closed) message = result.isEmpty() ? "Shizuku disconnected." : result;
+                        if (!closed) {
+                            if (result.isEmpty()) report("Shizuku disconnected.");
+                            else report("Could not open app: %s", result);
+                        }
                         return;
                     }
                     if (next != previous) {
                         releasePanel(previous);
                         slots.set(index, next);
                     }
-                    message = packageName + " opened on Android display " + next.displayId + ".";
+                    report("%s opened on Android display %s.", packageName, Integer.toString(next.displayId));
                 });
             });
         });
@@ -345,15 +355,15 @@ public final class DisplayBridge {
             IPanelService owner = slot.owner;
             int id = slot.displayId;
             if (owner == null || id == Display.INVALID_DISPLAY) {
-                message = "Open an app in this panel first.";
+                report("Open an app in this panel first.");
                 return;
             }
             calls.execute(() -> {
                 try {
                     String failure = input.send(owner, id);
-                    if (!failure.isEmpty()) message = failure;
+                    if (!failure.isEmpty()) report("App input failed: %s", failure);
                 } catch (Exception error) {
-                    message = "App input failed: " + describe(error);
+                    report("App input failed: %s", describe(error));
                 }
             });
         });
@@ -371,7 +381,7 @@ public final class DisplayBridge {
         ui.post(() -> {
             if (pending[index]) return;
             releasePanel(index, slots.get(index));
-            message = "Virtual panel stopped.";
+            report("Virtual panel stopped.");
         });
     }
 

@@ -63,9 +63,15 @@ The external driver owns USB access, board-specific axis correction and IMU fusi
 
 Plug in the glasses over USB-C, close any other glasses-control app, and enable **Glasses tracking**. On Android, approve the system USB permission prompt. USB tracking uses Android USB host access independently of Shizuku. On Windows, keep `rayliminal-tracking.exe` beside `RayLiminal.exe`. It uses the Windows HID driver and looks for the GT-series control interface. When the status shows the model and live tracking, face forward and use **Recenter**. The scene uses the same head orientation in the preview and any external presentation.
 
-The USB adapters handle device access and start or stop the IMU stream. `rayneo_imu.gd` owns packet framing, board identification, tick timing, axis conversion and gravity-aided gyro fusion. The current filter corrects pitch and roll against gravity and can drift in yaw. Hardware checks still needed include the GT Max's Windows HID report sizes, Android USB access while video is active, axis signs, drift, and reconnect on both platforms.
+The USB adapters handle device access and start or stop the IMU stream. `tracking/rayneo_imu.gd` owns packet framing, board identification, tick timing, axis conversion and gravity-aided gyro fusion. The current filter corrects pitch and roll against gravity and can drift in yaw. Hardware checks still needed include the GT Max's Windows HID report sizes, Android USB access while video is active, axis signs, drift, and reconnect on both platforms.
 
 Protocol references include the MIT-licensed [RayNeo USB SDK](https://github.com/wheaney/RayNeo-Air-3S-Pro-OpenVR), [DroidDeck's Android USB implementation notes](https://github.com/Droid-Deck/DroidDeck/blob/main/docs/third-party/rayneo/README.md), and [XR Linux Driver's model and axis mappings](https://github.com/wheaney/XRLinuxDriver/blob/main/src/devices/rayneo.c). The native adapters and shared filter are implemented in RayLiminal.
+
+## Interface language
+
+Use the language selector beside the spacing control to switch between English and 简体中文 (Simplified Chinese). The system option follows your OS language and the app saves your selection locally. Native dialogs and diagnostic details from other programs follow their own language settings.
+
+Chinese interface glyphs are bundled as RayLiminal Sans SC, a subset of [Noto Sans CJK SC](https://github.com/notofonts/noto-cjk/tree/main/Sans/OTF/SimplifiedChinese) under the [SIL Open Font License](assets/OFL-RayLiminalSansSC.txt). Update the bundled subset when adding translated characters outside its coverage.
 
 ## Timing notes
 
@@ -73,7 +79,12 @@ RayNeo specifies [120 Hz in 2D and 60 Hz in 3D](https://www.rayneo.com/blogs/new
 
 ## How it fits together
 
-`spatial_workspace.gd` owns the panel placement, perspective camera, and hit testing. It accepts textures and a quaternion in Godot coordinates. Rendering can respond to new head orientation while reusing the same panel textures. `main.gd` supplies simulated pose and panel sources. Godot presents the resulting image in the app's window.
+- `ui/` contains the main scene and controls.
+- `spatial/` contains the 3D workspace and demo panels.
+- `displays/` contains platform display adapters and the separate output window.
+- `tracking/` contains pose simulation, USB IMU processing and the XR Linux Driver receiver.
+
+`spatial/spatial_workspace.gd` owns the panel placement, perspective camera, and hit testing. It accepts textures and a quaternion in Godot coordinates. Rendering can respond to new head orientation while reusing the same panel textures. `ui/main.gd` supplies simulated pose and panel sources. Godot presents the resulting image in the app's window.
 
 The Godot renderer is shared across platforms. Android has a virtual display and external presentation bridge. Linux has independent X11 app panels. Linux uses XR Linux Driver for glasses tracking. Android and Windows use their native USB transports. Desktop compositor-integrated virtual monitors, glasses controls and firmware features still need native integrations.
 

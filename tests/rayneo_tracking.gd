@@ -1,7 +1,7 @@
 extends SceneTree
 
-const Imu = preload("res://rayneo_imu.gd")
-const Tracking = preload("res://rayneo_usb_pose.gd")
+const Imu = preload("res://tracking/rayneo_imu.gd")
+const Tracking = preload("res://tracking/rayneo_usb_pose.gd")
 
 class MockUsb:
 	var id := 1
@@ -55,7 +55,7 @@ func check_session() -> bool:
 		return false
 	usb.reports = info(0x42)
 	tracking.poll()
-	if usb.commands != [0] or not tracking.message.contains("Unsupported"):
+	if usb.commands != [0] or not tracking.localized_message().contains("Unsupported"):
 		return false
 	usb.id += 1
 	usb.reports = info(Imu.GT_MAX) + sample(0, Vector3(0, 9.81, 0), Vector3.ZERO)
@@ -73,7 +73,7 @@ func check_session() -> bool:
 	usb.id += 1
 	usb.state = ""
 	usb.reports = info(Imu.GT) + sample(0, Vector3(0, 0, 9.81), Vector3.ZERO)
-	return tracking.poll() != null and tracking.message.contains("RayNeo GT tracking")
+	return tracking.poll() != null and tracking.localized_message().contains("RayNeo GT tracking")
 
 
 func check_motion() -> bool:
@@ -115,7 +115,7 @@ func check_windows_bridge() -> bool:
 	helper.put_packet(PackedByteArray([0]))
 	await process_frame
 	tracking.poll()
-	if tracking.is_live() or not tracking.message.contains("Connect RayNeo"):
+	if tracking.is_live() or not tracking.localized_message().contains("Connect RayNeo"):
 		return false
 	tracking.stop()
 	return helper.get_packet() == PackedByteArray([0xff])

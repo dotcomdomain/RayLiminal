@@ -1,22 +1,25 @@
 extends Control
 
-const AndroidDisplays = preload("res://android_displays.gd")
-const LinuxDisplays = preload("res://linux_displays.gd")
-const DisplayPanels = preload("res://display_panels.gd")
-const Workspace = preload("res://spatial_workspace.gd")
-const DemoPanel = preload("res://demo_panel.gd")
-const PoseSimulator = preload("res://pose_simulator.gd")
-const XRDriverPose = preload("res://xr_driver_pose.gd")
-const RayNeoUsbPose = preload("res://rayneo_usb_pose.gd")
+const AndroidDisplays = preload("res://displays/android_displays.gd")
+const LinuxDisplays = preload("res://displays/linux_displays.gd")
+const DisplayPanels = preload("res://displays/display_panels.gd")
+const Workspace = preload("res://spatial/spatial_workspace.gd")
+const DemoPanel = preload("res://spatial/demo_panel.gd")
+const PoseSimulator = preload("res://tracking/pose_simulator.gd")
+const XRDriverPose = preload("res://tracking/xr_driver_pose.gd")
+const RayNeoUsbPose = preload("res://tracking/rayneo_usb_pose.gd")
 const LAYOUT_FIELDS := ["Side °", "Height °", "Distance", "Size", "Yaw °", "Pitch °", "Roll °"]
 const PANEL_NAMES := ["Left", "Center", "Right"]
+const LOCALES := ["", "en", "zh_CN"]
 var settings_path := "user://layout.cfg"
+var language_path := "user://language.cfg"
 
 var workspace := Workspace.new()
 var preview := SubViewportContainer.new()
 var scene := SubViewport.new()
 var demo_textures: Array[ViewportTexture] = []
 var selected := OptionButton.new()
+var language := OptionButton.new()
 var image_picker := FileDialog.new()
 var status := Label.new()
 var source_names := ["Demo", "Demo", "Demo"]
@@ -48,6 +51,7 @@ func _ready() -> void:
 	var testing := "--smoke-test" in OS.get_cmdline_user_args()
 	if testing:
 		settings_path = "user://smoke-layout-%d.cfg" % Time.get_ticks_usec()
+	var language_index := _load_language()
 	theme = _build_theme()
 	var stack := VBoxContainer.new()
 	stack.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -64,7 +68,7 @@ func _ready() -> void:
 	sweep.toggled.connect(_set_sweep)
 	header.add_child(sweep)
 	for hz in PoseSimulator.RATES:
-		rate_choice.add_item("%d Hz mock" % hz, hz)
+		rate_choice.add_item("", hz)
 	rate_choice.select(PoseSimulator.RATES.find(simulator.rate))
 	rate_choice.item_selected.connect(_set_rate)
 	header.add_child(rate_choice)
@@ -135,7 +139,6 @@ func _ready() -> void:
 	image_picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	image_picker.access = FileDialog.ACCESS_FILESYSTEM
 	image_picker.use_native_dialog = true
-	image_picker.filters = PackedStringArray(["*.png, *.jpg, *.jpeg, *.webp; Images"])
 	image_picker.file_selected.connect(_load_image)
 	add_child(image_picker)
 	spacing.min_value = 42.0
@@ -154,9 +157,51 @@ func _ready() -> void:
 	spacing_label.text = "Spacing"
 	footer.add_child(spacing_label)
 	footer.add_child(spacing)
+	language.tooltip_text = "Language"
+	language.add_item("System language")
+	language.add_item("English")
+	language.add_item("简体中文")
+	language.select(language_index)
+	language.item_selected.connect(_change_language)
+	footer.add_child(language)
+	status.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	_refresh_translation()
 	_refresh_inspector()
 	if testing:
 		_smoke_test.call_deferred()
+
+
+func _load_language() -> int:
+	var config := ConfigFile.new()
+	config.load(language_path)
+	var code := str(config.get_value("interface", "language", ""))
+	var index := maxi(LOCALES.find(code), 0)
+	# The option items are added in _ready; initialize the locale before creating controls.
+	_apply_language(index)
+	return index
+
+
+func _change_language(index: int) -> void:
+	var config := ConfigFile.new()
+	config.set_value("interface", "language", LOCALES[index])
+	var saved := config.save(language_path) == OK
+	_apply_language(index)
+	if not saved:
+		status.text = tr("Language preference could not be saved.")
+
+
+func _apply_language(index: int) -> void:
+	var code: String = LOCALES[index]
+	if code.is_empty():
+		code = "zh_CN" if OS.get_locale_language() == "zh" else "en"
+	TranslationServer.set_locale(code)
+
+
+func _refresh_translation() -> void:
+	for i in range(rate_choice.item_count):
+		rate_choice.set_item_text(i, tr("%d Hz mock") % rate_choice.get_item_id(i))
+	image_picker.filters = PackedStringArray(["*.png, *.jpg, *.jpeg, *.webp; " + tr("Images")])
+	_update_status()
 
 
 func _add_demo_textures() -> void:
@@ -326,9 +371,9 @@ func _set_driver_tracking(enabled: bool) -> void:
 		var error: Error = driver_pose.start()
 		if error != OK:
 			if driver_pose is RayNeoUsbPose:
-				driver_error = driver_pose.message
+				driver_error = driver_pose.localized_message()
 			else:
-				driver_error = "Cannot listen for the XR driver on port 4242 (%s)." % error_string(error)
+				driver_error = tr("Cannot listen for the XR driver on port 4242 (%s).") % error_string(error)
 			driver_toggle.set_pressed_no_signal(false)
 			_update_status()
 			return
@@ -349,7 +394,7 @@ func _poll_driver_pose() -> void:
 		if not was_live:
 			workspace.recenter()
 	var live: bool = driver_pose.is_live()
-	var message: String = driver_pose.message if driver_pose is RayNeoUsbPose else ""
+	var message: String = driver_pose.localized_message() if driver_pose is RayNeoUsbPose else ""
 	if live != driver_live or message != driver_message:
 		driver_live = live
 		driver_message = message
@@ -431,14 +476,14 @@ func _toggle_fullscreen() -> void:
 func _update_status() -> void:
 	var instruction := "Drag to move panel · WASD to look" if editing.button_pressed else "Drag or use WASD to look"
 	if sweep.button_pressed:
-		instruction = "%d simulated samples · %d FPS" % [simulator.samples, Engine.get_frames_per_second()]
+		instruction = tr("%d simulated samples · %d FPS") % [simulator.samples, Engine.get_frames_per_second()]
 	if _driver_tracking_enabled():
 		instruction = "XR driver live · R to recenter" if driver_live else "Waiting for XR driver pose on 127.0.0.1:4242"
 	if not driver_message.is_empty():
 		instruction = driver_message
 	if not driver_error.is_empty():
 		instruction = driver_error
-	status.text = "%s: %s  ·  %s" % [PANEL_NAMES[selected.selected], source_names[selected.selected], instruction]
+	status.text = "%s: %s  ·  %s" % [tr(PANEL_NAMES[selected.selected]), tr(source_names[selected.selected]), tr(instruction)]
 
 
 func _refresh_inspector() -> void:
@@ -473,7 +518,7 @@ func _open_image() -> void:
 func _load_image(path: String) -> void:
 	var image := Image.load_from_file(path)
 	if image == null or image.is_empty():
-		status.text = "This image could not be opened."
+		status.text = tr("This image could not be opened.")
 		return
 	var size := Vector2i(1920, 1080)
 	var fit := minf(float(size.x) / image.get_width(), float(size.y) / image.get_height())
@@ -529,6 +574,12 @@ func _exit_tree() -> void:
 
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_TRANSLATION_CHANGED and is_node_ready():
+		# Drop a previously formatted error and refresh the active tracking status.
+		driver_error = ""
+		if driver_pose is RayNeoUsbPose and _driver_tracking_enabled():
+			driver_message = driver_pose.localized_message()
+		_refresh_translation()
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and not save_timer.is_stopped():
 		_save_layout()
 
@@ -540,7 +591,7 @@ func _save_layout() -> void:
 	for index in range(PANEL_NAMES.size()):
 		config.set_value("panels", PANEL_NAMES[index], workspace.layouts[index])
 	if config.save(settings_path) != OK:
-		status.text = "Layout could not be saved."
+		status.text = tr("Layout could not be saved.")
 
 
 func _smoke_test() -> void:

@@ -229,11 +229,16 @@ class Panel:
                 child.wait()
 
 
+def display_status(template, *args):
+    return {"message": template % args if args else template,
+            "message_template": template, "message_args": args}
+
+
 def main(instance, parent):
     instance.chmod(0o700)
     x11 = X11()
     slots = {}
-    last_status = "Linux display backend ready."
+    last_status = display_status("Linux display backend ready.")
     quitting = False
 
     def stop(signum, frame):
@@ -258,35 +263,40 @@ def main(instance, parent):
                         if not args:
                             raise ValueError("Enter a Linux app command.")
                         if not shutil.which(args[0]):
-                            raise RuntimeError(f"App executable not found: {args[0]}. Install it or enter another command.")
+                            last_status = display_status("App executable not found: %s. Install it or enter another command.", args[0])
+                            continue
                         directory = instance / f"panel-{index}"
                         if directory.exists():
                             shutil.rmtree(directory)
                         slots[index] = Panel(x11, directory, args)
-                        last_status = f"Panel {index + 1} running on {slots[index].display}."
+                        last_status = display_status("Panel %d running on %s.", index + 1, slots[index].display)
                     elif action == "stop" and index in slots:
                         slots.pop(index).close()
                         (instance / f"panel-{index}" / "frame.rgba").unlink(missing_ok=True)
-                        last_status = f"Panel {index + 1} stopped."
+                        last_status = display_status("Panel %d stopped.", index + 1)
                     elif action == "gesture" and index in slots:
                         slots[index].mouse(request["start"], request["end"], request["duration"])
                     elif action == "key" and index in slots:
                         slots[index].keyboard(request["key"])
                 except (OSError, RuntimeError, ValueError, KeyError, TypeError) as error:
-                    last_status = str(error)
+                    last_status = display_status(str(error))
                 finally:
                     path.unlink(missing_ok=True)
             for index, panel in list(slots.items()):
+                failure = None
                 try:
                     if panel.server.poll() is not None or panel.app.poll() is not None:
-                        raise RuntimeError(f"Panel {index + 1} exited. See panel-{index}/app.log.")
-                    panel.frame()
+                        failure = display_status("Panel %d exited. See %s.", index + 1, f"panel-{index}/app.log")
+                    else:
+                        panel.frame()
                 except (OSError, RuntimeError) as error:
+                    failure = display_status(str(error))
+                if failure is not None:
                     panel.close()
                     del slots[index]
                     (panel.directory / "frame.rgba").unlink(missing_ok=True)
-                    last_status = str(error)
-            state = json.dumps({"message": last_status, "panels": sorted(slots)}).encode()
+                    last_status = failure
+            state = json.dumps({**last_status, "panels": sorted(slots)}).encode()
             status = instance / "status.json"
             if not status.exists() or status.read_bytes() != state:
                 atomic_write(status, state)
