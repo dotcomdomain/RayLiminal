@@ -21,7 +21,7 @@ public final class PanelService extends IPanelService.Stub {
     private static final int TRUSTED_DISPLAY = 1 << 10; // AOSP VIRTUAL_DISPLAY_FLAG_TRUSTED.
     private static final Pattern PACKAGE = Pattern.compile("[a-zA-Z][a-zA-Z0-9_]*(?:\\.[a-zA-Z][a-zA-Z0-9_]*)+");
     private static final Pattern PRINTABLE = Pattern.compile("[A-Za-z0-9 @.,!?_+:/\\-]{1,160}");
-    private final VirtualDisplay[] displays = new VirtualDisplay[3];
+    private final java.util.Map<Integer, VirtualDisplay> displays = new java.util.HashMap<>();
     private final int appUid;
     private final Context shell;
 
@@ -33,10 +33,10 @@ public final class PanelService extends IPanelService.Stub {
 
     @Override public synchronized int createPanel(int index, Surface surface) {
         enforceCaller();
-        if (index < 0 || index >= displays.length || surface == null || !surface.isValid()) {
+        if (index < 0 || surface == null || !surface.isValid()) {
             throw new IllegalArgumentException("Invalid panel surface.");
         }
-        if (displays[index] != null) throw new IllegalStateException("This panel already exists.");
+        if (displays.get(index) != null) throw new IllegalStateException("This panel already exists.");
         long token = Binder.clearCallingIdentity();
         try {
             DisplayManager manager = shell.getSystemService(DisplayManager.class);
@@ -44,11 +44,12 @@ public final class PanelService extends IPanelService.Stub {
                     | DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY;
             if (shell.checkSelfPermission("android.permission.ADD_TRUSTED_DISPLAY")
                     == PackageManager.PERMISSION_GRANTED) flags |= TRUSTED_DISPLAY;
-            displays[index] = manager.createVirtualDisplay(
+            VirtualDisplay created = manager.createVirtualDisplay(
                     "RayLiminal app " + (index + 1), DisplayBridge.WIDTH, DisplayBridge.HEIGHT,
                     160, surface, flags);
-            if (displays[index] == null) throw new IllegalStateException("Android did not create the display.");
-            return displays[index].getDisplay().getDisplayId();
+            if (created == null) throw new IllegalStateException("Android did not create the display.");
+            displays.put(index, created);
+            return created.getDisplay().getDisplayId();
         } finally {
             Binder.restoreCallingIdentity(token);
         }
@@ -57,7 +58,7 @@ public final class PanelService extends IPanelService.Stub {
     @Override public synchronized void releasePanel(int index, int displayId) {
         enforceCaller();
         display(index, displayId).release();
-        displays[index] = null;
+        displays.remove(index);
     }
 
     @Override public synchronized String launch(int index, int displayId, String packageName) {
@@ -153,11 +154,11 @@ public final class PanelService extends IPanelService.Stub {
     }
 
     private VirtualDisplay display(int index, int id) {
-        if (index < 0 || index >= displays.length || displays[index] == null
-                || displays[index].getDisplay().getDisplayId() != id) {
+        if (index < 0 || displays.get(index) == null
+                || displays.get(index).getDisplay().getDisplayId() != id) {
             throw new IllegalArgumentException("That display does not belong to RayLiminal.");
         }
-        return displays[index];
+        return displays.get(index);
     }
 
     private void enforceCaller() {
@@ -166,7 +167,7 @@ public final class PanelService extends IPanelService.Stub {
 
     @Override public synchronized void destroy() {
         if (Binder.getCallingUid() != Process.myUid()) enforceCaller();
-        for (VirtualDisplay display : displays) if (display != null) display.release();
+        for (VirtualDisplay display : displays.values()) if (display != null) display.release();
         System.exit(0);
     }
 }

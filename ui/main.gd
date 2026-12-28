@@ -4,12 +4,12 @@ const AndroidDisplays = preload("res://displays/android_displays.gd")
 const LinuxDisplays = preload("res://displays/linux_displays.gd")
 const DisplayPanels = preload("res://displays/display_panels.gd")
 const Workspace = preload("res://spatial/spatial_workspace.gd")
+const VrSession = preload("res://xr/vr_session.gd")
 const DemoPanel = preload("res://spatial/demo_panel.gd")
 const PoseSimulator = preload("res://tracking/pose_simulator.gd")
-const XRDriverPose = preload("res://tracking/xr_driver_pose.gd")
 const RayNeoUsbPose = preload("res://tracking/rayneo_usb_pose.gd")
 const LAYOUT_FIELDS := ["Side °", "Height °", "Distance", "Size", "Yaw °", "Pitch °", "Roll °"]
-const PANEL_NAMES := ["Left", "Center", "Right"]
+const LEGACY_PANELS := ["Left", "Center", "Right"]
 const LOCALES := ["", "en", "zh_CN"]
 var settings_path := "user://layout.cfg"
 var language_path := "user://language.cfg"
@@ -22,14 +22,19 @@ var selected := OptionButton.new()
 var language := OptionButton.new()
 var image_picker := FileDialog.new()
 var status := Label.new()
-var source_names := ["Demo", "Demo", "Demo"]
+var source_names: Array[String] = []
 var fullscreen := Button.new()
+var vr: VrSession
+var vr_button := Button.new()
+var vr_status := Label.new()
+var vr_restart := false
 var angles := Vector2.ZERO
 var drag_distance := 0.0
 var look_touch := -1
 var displays: DisplayPanels
 var app_touch_start := Vector3(0, 0, -1)
 var app_touch_time := 0
+var mouse_panel_hit := Vector3(0, 0, -1)
 var editing := CheckButton.new()
 var inspector := GridContainer.new()
 var layout_fields: Array[SpinBox] = []
@@ -41,7 +46,7 @@ var simulator := PoseSimulator.new()
 var last_status_time := 0.0
 var last_motion_tick := 0
 var driver_toggle: CheckButton
-var driver_pose: RefCounted
+var driver_pose: RayNeoUsbPose
 var driver_message := ""
 var driver_live := false
 var driver_error := ""
@@ -72,10 +77,8 @@ func _ready() -> void:
 	rate_choice.select(PoseSimulator.RATES.find(simulator.rate))
 	rate_choice.item_selected.connect(_set_rate)
 	header.add_child(rate_choice)
-	match OS.get_name():
-		"Linux": driver_pose = XRDriverPose.new()
-		"Android", "Windows": driver_pose = RayNeoUsbPose.new()
-	if driver_pose != null:
+	if OS.get_name() in ["Linux", "Android", "Windows"]:
+		driver_pose = RayNeoUsbPose.new()
 		driver_toggle = CheckButton.new()
 		driver_toggle.text = "Glasses tracking"
 		driver_toggle.toggled.connect(_set_driver_tracking)
@@ -94,7 +97,6 @@ func _ready() -> void:
 	scene.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	preview.add_child(scene)
 	scene.add_child(workspace)
-	_add_demo_textures()
 	match OS.get_name():
 		"Android": displays = AndroidDisplays.new()
 		"Linux": displays = LinuxDisplays.new()
@@ -104,11 +106,9 @@ func _ready() -> void:
 		_button(header, "Displays", displays.open_menu)
 
 	var footer := _bar(stack)
-	for panel_name in PANEL_NAMES:
-		selected.add_item(panel_name)
-	selected.select(1)
 	selected.item_selected.connect(func(_index: int) -> void: _refresh_inspector())
 	footer.add_child(selected)
+	_button(footer, "Add panel", _add_panel_from_ui)
 	_button(footer, "Open image", _open_image)
 	_button(footer, "Demo", _restore_demo)
 	editing.text = "Edit panels"
@@ -134,7 +134,23 @@ func _ready() -> void:
 		inspector.add_child(input)
 	inspector_row.visible = false
 	editing.toggled.connect(func(enabled: bool) -> void: inspector_row.visible = enabled)
-	_bar(stack).add_child(status)
+	var session_row := _bar(stack)
+	session_row.add_child(status)
+	status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if OS.get_name() in ["Linux", "Windows"]:
+		vr = VrSession.new()
+		add_child(vr)
+		vr.changed.connect(_vr_changed)
+		vr_button.text = "Enter VR"
+		vr_button.pressed.connect(_toggle_vr)
+		session_row.add_child(vr_button)
+		_bar(stack).add_child(vr_status)
+		vr_status.hide()
+		if "--vr" in OS.get_cmdline_user_args() or "--vr" in OS.get_cmdline_args():
+			_start_vr_from_cli.call_deferred()
+	else:
+		vr_status.free()
+		vr_button.free()
 
 	image_picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	image_picker.access = FileDialog.ACCESS_FILESYSTEM
@@ -201,22 +217,36 @@ func _refresh_translation() -> void:
 	for i in range(rate_choice.item_count):
 		rate_choice.set_item_text(i, tr("%d Hz mock") % rate_choice.get_item_id(i))
 	image_picker.filters = PackedStringArray(["*.png, *.jpg, *.jpeg, *.webp; " + tr("Images")])
+	for index in range(selected.item_count):
+		selected.set_item_text(index, tr("Panel %d") % (index + 1))
 	_update_status()
 
 
-func _add_demo_textures() -> void:
-	for index in range(PANEL_NAMES.size()):
-		var surface := SubViewport.new()
-		surface.disable_3d = true
-		surface.size = DemoPanel.SURFACE
-		surface.render_target_update_mode = SubViewport.UPDATE_ONCE
-		var demo := DemoPanel.new()
-		demo.panel_index = index
-		surface.add_child(demo)
-		add_child(surface)
-		var texture := surface.get_texture()
-		demo_textures.append(texture)
-		workspace.set_panel_texture(index, texture)
+func _add_panel_from_ui() -> void:
+	_add_panel()
+	selected.select(selected.item_count - 1)
+	_refresh_inspector()
+	save_timer.start()
+
+
+func _add_panel() -> void:
+	var index := workspace.panels.size()
+	workspace.add_panel()
+	source_names.append("Demo")
+	selected.add_item(tr("Panel %d") % (index + 1))
+	if index == 0:
+		selected.select(0)
+	var surface := SubViewport.new()
+	surface.disable_3d = true
+	surface.size = DemoPanel.SURFACE
+	surface.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var demo := DemoPanel.new()
+	demo.panel_index = index
+	surface.add_child(demo)
+	add_child(surface)
+	var texture := surface.get_texture()
+	demo_textures.append(texture)
+	workspace.set_panel_texture(index, texture)
 
 
 func _bar(stack: VBoxContainer) -> HBoxContainer:
@@ -258,9 +288,27 @@ func _build_theme() -> Theme:
 
 func _look_input(event: InputEvent) -> void:
 	if _app_input_enabled():
-		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-			_app_pointer(event.position, event.pressed)
-			preview.accept_event()
+		if event is InputEventMouseButton:
+			if displays is LinuxDisplays:
+				var hit := workspace.panel_hit(event.position)
+				if event.button_index == MOUSE_BUTTON_LEFT:
+					if event.pressed and hit.z >= 0:
+						_select_app_panel(int(hit.z))
+						mouse_panel_hit = hit
+					elif not event.pressed and mouse_panel_hit.z >= 0:
+						hit = mouse_panel_hit
+						mouse_panel_hit.z = -1
+				displays.pointer_input(hit, event.button_index, event.pressed)
+				preview.accept_event()
+			elif event.button_index == MOUSE_BUTTON_LEFT:
+				_app_pointer(event.position, event.pressed)
+				preview.accept_event()
+		elif event is InputEventMouseMotion and displays is LinuxDisplays:
+			var hit := workspace.panel_hit(event.position)
+			if mouse_panel_hit.z < 0 or mouse_panel_hit.z == hit.z:
+				displays.pointer_input(hit, 0, false)
+				if mouse_panel_hit.z >= 0:
+					mouse_panel_hit = hit
 		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed:
@@ -315,11 +363,19 @@ func _app_pointer(pixel: Vector2, pressed: bool) -> void:
 		app_touch_start = hit
 		app_touch_time = Time.get_ticks_msec()
 		if hit.z >= 0:
-			selected.select(int(hit.z))
-			_refresh_inspector()
-	elif hit.z >= 0 and hit.z == app_touch_start.z:
-		displays.send_gesture(app_touch_start, hit, Time.get_ticks_msec() - app_touch_time)
+			_select_app_panel(int(hit.z))
+	else:
+		if hit.z >= 0 and hit.z == app_touch_start.z:
+			displays.send_gesture(app_touch_start, hit, Time.get_ticks_msec() - app_touch_time)
 		app_touch_start.z = -1
+
+
+func _select_app_panel(index: int) -> void:
+	var focus := get_viewport().gui_get_focus_owner()
+	if focus != null:
+		focus.release_focus()
+	selected.select(index)
+	_refresh_inspector()
 
 
 func _select_at(pixel: Vector2) -> void:
@@ -370,10 +426,7 @@ func _set_driver_tracking(enabled: bool) -> void:
 	if enabled:
 		var error: Error = driver_pose.start()
 		if error != OK:
-			if driver_pose is RayNeoUsbPose:
-				driver_error = driver_pose.localized_message()
-			else:
-				driver_error = tr("Cannot listen for the XR driver on port 4242 (%s).") % error_string(error)
+			driver_error = driver_pose.localized_message()
 			driver_toggle.set_pressed_no_signal(false)
 			_update_status()
 			return
@@ -394,7 +447,7 @@ func _poll_driver_pose() -> void:
 		if not was_live:
 			workspace.recenter()
 	var live: bool = driver_pose.is_live()
-	var message: String = driver_pose.localized_message() if driver_pose is RayNeoUsbPose else ""
+	var message := driver_pose.localized_message()
 	if live != driver_live or message != driver_message:
 		driver_live = live
 		driver_message = message
@@ -456,7 +509,58 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 
 
+func _start_vr_from_cli() -> void:
+	if DisplayServer.get_name() != "headless" and RenderingServer.get_current_rendering_method() == "gl_compatibility":
+		_restart_for_vr()
+	else:
+		_enter_vr(false)
+
+
+func _toggle_vr() -> void:
+	if vr.active:
+		vr.stop()
+	elif vr_restart:
+		_restart_for_vr()
+	else:
+		_enter_vr()
+
+
+func _enter_vr(allow_restart := true) -> void:
+	if RenderingServer.get_current_rendering_method() == "gl_compatibility" and DisplayServer.get_name() != "headless":
+		_offer_vr_restart()
+		return
+	vr.start(scene.find_world_3d())
+	if allow_restart and not vr.active and DisplayServer.get_name() != "headless" and not OS.get_cmdline_user_args().has("--vr"):
+		_offer_vr_restart()
+
+
+func _offer_vr_restart() -> void:
+	vr_restart = true
+	vr_button.text = "Restart in VR"
+	vr_status.text = "Restart to enable the Mobile renderer for VR. Open app panels will close."
+	vr_status.show()
+
+
+func _restart_for_vr() -> void:
+	_save_layout()
+	var args := PackedStringArray()
+	if OS.has_feature("editor"):
+		args.append_array(["--path", ProjectSettings.globalize_path("res://")])
+	args.append_array(["--rendering-method", "mobile", "--xr-mode", "on", "--", "--vr"])
+	OS.set_restart_on_exit(true, args)
+	get_tree().quit()
+
+
+func _vr_changed(active: bool, message: String) -> void:
+	vr_restart = false
+	vr_button.text = "Exit VR" if active else "Enter VR"
+	vr_status.text = message
+	vr_status.visible = not message.is_empty()
+
+
 func _recenter() -> void:
+	if vr != null and vr.active:
+		vr.recenter()
 	if sweep.button_pressed or _driver_tracking_enabled():
 		workspace.recenter()
 		return
@@ -474,16 +578,16 @@ func _toggle_fullscreen() -> void:
 
 
 func _update_status() -> void:
+	if selected.selected < 0:
+		return
 	var instruction := "Drag to move panel · WASD to look" if editing.button_pressed else "Drag or use WASD to look"
 	if sweep.button_pressed:
 		instruction = tr("%d simulated samples · %d FPS") % [simulator.samples, Engine.get_frames_per_second()]
-	if _driver_tracking_enabled():
-		instruction = "XR driver live · R to recenter" if driver_live else "Waiting for XR driver pose on 127.0.0.1:4242"
 	if not driver_message.is_empty():
 		instruction = driver_message
 	if not driver_error.is_empty():
 		instruction = driver_error
-	status.text = "%s: %s  ·  %s" % [tr(PANEL_NAMES[selected.selected]), tr(source_names[selected.selected]), tr(instruction)]
+	status.text = "%s: %s  ·  %s" % [tr("Panel %d") % (selected.selected + 1), tr(source_names[selected.selected]), tr(instruction)]
 
 
 func _refresh_inspector() -> void:
@@ -557,8 +661,14 @@ func _load_layout() -> void:
 	config.load(settings_path)
 	spacing.value = float(config.get_value("workspace", "spacing", 47.0))
 	workspace.set_spacing(spacing.value)
-	for index in range(PANEL_NAMES.size()):
-		var values: Variant = config.get_value("panels", PANEL_NAMES[index], PackedFloat32Array())
+	var legacy := not config.has_section_key("workspace", "panel_count") and config.has_section("panels")
+	var count := LEGACY_PANELS.size() if legacy else maxi(int(config.get_value("workspace", "panel_count", 1)), 1)
+	while workspace.panels.size() < count:
+		_add_panel()
+	for index in range(count):
+		var source: int = [1, 0, 2][index] if legacy else index
+		var key: String = LEGACY_PANELS[source] if legacy else str(source)
+		var values: Variant = config.get_value("panels", key, PackedFloat32Array())
 		if values is PackedFloat32Array:
 			workspace.set_layout(index, values)
 
@@ -577,7 +687,7 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_TRANSLATION_CHANGED and is_node_ready():
 		# Drop a previously formatted error and refresh the active tracking status.
 		driver_error = ""
-		if driver_pose is RayNeoUsbPose and _driver_tracking_enabled():
+		if _driver_tracking_enabled():
 			driver_message = driver_pose.localized_message()
 		_refresh_translation()
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and not save_timer.is_stopped():
@@ -588,8 +698,9 @@ func _save_layout() -> void:
 	save_timer.stop()
 	var config := ConfigFile.new()
 	config.set_value("workspace", "spacing", spacing.value)
-	for index in range(PANEL_NAMES.size()):
-		config.set_value("panels", PANEL_NAMES[index], workspace.layouts[index])
+	config.set_value("workspace", "panel_count", workspace.panels.size())
+	for index in range(workspace.panels.size()):
+		config.set_value("panels", str(index), workspace.layouts[index])
 	if config.save(settings_path) != OK:
 		status.text = tr("Layout could not be saved.")
 
@@ -597,21 +708,24 @@ func _save_layout() -> void:
 func _smoke_test() -> void:
 	await get_tree().process_frame
 	var center := Vector2(scene.size) / 2.0
+	var starts_with_one := workspace.panels.size() == 1
+	for i in range(4):
+		_add_panel()
 	var hit := workspace.panel_hit(center)
-	var straight := int(hit.z) == 1 and Vector2(hit.x, hit.y).is_equal_approx(Vector2(0.5, 0.5))
-	var side_angle := atan2(workspace.panels[0].position.x, -workspace.panels[0].position.z)
+	var straight := int(hit.z) == 0 and Vector2(hit.x, hit.y).is_equal_approx(Vector2(0.5, 0.5))
+	var side_angle := atan2(workspace.panels[1].position.x, -workspace.panels[1].position.z)
 	_rotate(Vector2(-rad_to_deg(side_angle), 0))
-	var left := workspace.panel_at(center) == 0
+	var left := workspace.panel_at(center) == 1
 	_recenter()
-	var reset := workspace.panel_at(center) == 1
+	var reset := workspace.panel_at(center) == 0
 	var test_image := Image.create_empty(32, 64, false, Image.FORMAT_RGBA8)
 	test_image.fill(Color.DARK_CYAN)
 	var test_path := "user://smoke-image-%d.png" % Time.get_ticks_usec()
 	var saved := test_image.save_png(test_path) == OK
 	_load_image(test_path)
-	var loaded: bool = source_names[1] == "Local image" and workspace.materials[1].albedo_texture is ImageTexture
+	var loaded: bool = source_names[0] == "Local image" and workspace.materials[0].albedo_texture is ImageTexture
 	_restore_demo()
-	var restored := workspace.materials[1].albedo_texture == demo_textures[1]
+	var restored := workspace.materials[0].albedo_texture == demo_textures[0]
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(test_path))
 	var edited := _test_layout(center)
 	var timed := _test_sample_rates()
@@ -622,7 +736,7 @@ func _smoke_test() -> void:
 		var pixel := frame.get_pixel(frame.get_width() / 2, frame.get_height() / 2)
 		var corner := frame.get_pixel(0, 0)
 		rendered = Vector3(pixel.r, pixel.g, pixel.b).distance_to(Vector3(corner.r, corner.g, corner.b)) > 0.04
-	var passed: bool = straight and left and reset and saved and loaded and restored and edited and timed and rendered
+	var passed: bool = starts_with_one and straight and left and reset and saved and loaded and restored and edited and timed and rendered
 	print("RayLiminal smoke test: ", "passed" if passed else [straight, left, reset, saved, loaded, restored, edited, timed, rendered])
 	get_tree().quit(0 if passed else 1)
 
@@ -630,27 +744,27 @@ func _smoke_test() -> void:
 
 func _test_layout(center: Vector2) -> bool:
 	editing.button_pressed = true
-	var before := workspace.panels[1].position
+	var before := workspace.panels[0].position
 	_drag(Vector2(100, -50))
 	layout_fields[2].value = 3.0
 	layout_fields[3].value = 1.5
 	layout_fields[4].value = 18.0
 	layout_fields[5].value = -12.0
 	layout_fields[6].value = 25.0
-	var panel := workspace.panels[1]
+	var panel := workspace.panels[0]
 	var pose_matches := panel.position.distance_to(before) > 0.5 and is_equal_approx(panel.position.length(), 3.0)
 	var size_matches := is_equal_approx(panel.scale.x, 1.5)
 	var rotated := absf(panel.global_basis.x.y) > 0.1
-	var picked := workspace.panel_at(workspace.camera.unproject_position(panel.position)) == 1
-	var expected := workspace.layouts[1].duplicate()
+	var picked := workspace.panel_at(workspace.camera.unproject_position(panel.position)) == 0
+	var expected := workspace.layouts[0].duplicate()
 	_save_layout()
 	workspace.reset_layout()
 	_load_layout()
-	var restored := workspace.layouts[1] == expected
+	var restored := workspace.layouts[0] == expected
 	_reset_layout()
 	editing.button_pressed = false
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(settings_path))
-	return pose_matches and size_matches and rotated and picked and restored and workspace.panel_at(center) == 1
+	return pose_matches and size_matches and rotated and picked and restored and workspace.panel_at(center) == 0
 
 
 func _test_sample_rates() -> bool:

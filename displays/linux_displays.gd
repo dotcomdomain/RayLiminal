@@ -5,15 +5,23 @@ const SpatialOutput = preload("res://displays/spatial_output.gd")
 const HELPER := "res://linux_bridge/panel_host.py"
 
 var menu := ColorRect.new()
-var command := LineEdit.new()
+var apps := OptionButton.new()
 var status := Label.new()
+var setup_notice := VBoxContainer.new()
+var setup_status := Label.new()
+var setup_hint := Label.new()
+var launch: Button
+var copy_setup: Button
+var setup_command := ""
+var dependency_problem := ""
+var missing_dependencies := PackedStringArray()
 var touch := CheckButton.new()
 var screens := ItemList.new()
 var spatial_output := SpatialOutput.new()
 var instance_dir := ""
 var pid := -1
 var request_id := 0
-var frame_ids := [0, 0, 0]
+var frame_ids: Dictionary[int, int] = {}
 var active: Array = []
 
 
@@ -66,18 +74,27 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 	add_child(spatial_output)
 	var row := HBoxContainer.new()
 	contents.add_child(row)
-	command.placeholder_text = "Linux app command, e.g. xterm"
-	command.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(command)
-	add_button(row, "Open app", _launch)
+	apps.fit_to_longest_item = false
+	apps.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(apps)
+	launch = add_button(row, "Open app", _launch)
 	var controls := HBoxContainer.new()
 	contents.add_child(controls)
 	touch.text = "App input mode"
 	controls.add_child(touch)
 	add_button(controls, "Stop panel", _stop)
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	status.text = "Pick a panel, then enter an X11 app command."
+	status.text = "Pick a panel, then select an installed app."
 	contents.add_child(status)
+	for label in [setup_status, setup_hint]:
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		setup_notice.add_child(label)
+	var setup_actions := HBoxContainer.new()
+	setup_notice.add_child(setup_actions)
+	copy_setup = add_button(setup_actions, "Copy setup command", _copy_setup_command)
+	add_button(setup_actions, "Check again", _check_dependencies)
+	setup_notice.hide()
+	contents.add_child(setup_notice)
 	set_process(false)
 
 
@@ -93,8 +110,87 @@ func open_menu() -> void:
 		if spatial_output.visible:
 			suggested = spatial_output.current_screen
 		screens.select(clampi(suggested, 0, screens.item_count - 1))
+	_check_dependencies()
 	menu.show()
 	screens.grab_focus()
+
+
+func _check_dependencies() -> bool:
+	missing_dependencies.clear()
+	dependency_problem = ""
+	var source := FileAccess.get_file_as_string(HELPER)
+	if source.is_empty():
+		dependency_problem = "The Linux display worker is missing from this build."
+	else:
+		var report: Variant = _query_helper(source, "--check")
+		if report is int and report in [127, -1]:
+			missing_dependencies.append("Python 3.8+")
+		elif report is Array:
+			missing_dependencies = PackedStringArray(report)
+		else:
+			dependency_problem = "Could not check Linux app panel dependencies."
+	if missing_dependencies.is_empty() and dependency_problem.is_empty():
+		_refresh_apps(source)
+	_update_setup_notice()
+	return not launch.disabled
+
+
+func _query_helper(source: String, option: String) -> Variant:
+	var output: Array = []
+	var encoded := Marshalls.raw_to_base64(source.to_utf8_buffer())
+	var bootstrap := "import base64; exec(base64.b64decode('%s'))" % encoded
+	var code := OS.execute("python3", PackedStringArray(["-c", bootstrap, option]), output, true)
+	var report := JSON.new()
+	if code in [0, 1] and not output.is_empty() and report.parse(str(output[0])) == OK:
+		return report.data
+	return code
+
+
+func _refresh_apps(source: String) -> void:
+	var previous: Variant = apps.get_selected_metadata() if apps.selected >= 0 else null
+	apps.clear()
+	var entries: Variant = _query_helper(source, "--apps")
+	if entries is Array:
+		for entry: Dictionary in entries:
+			apps.add_item(entry["label"])
+			apps.set_item_metadata(apps.item_count - 1, entry["id"])
+			if entry["id"] == previous:
+				apps.select(apps.item_count - 1)
+	if apps.item_count == 0:
+		apps.add_item("No launchable apps found")
+		apps.set_item_disabled(0, true)
+
+
+func _update_setup_notice() -> void:
+	var missing := not missing_dependencies.is_empty()
+	launch.disabled = missing or not dependency_problem.is_empty()
+	apps.disabled = launch.disabled
+	setup_notice.visible = launch.disabled
+	status.visible = not launch.disabled
+	setup_status.text = tr("App panel dependencies missing: %s") % ", ".join(missing_dependencies) if missing else tr(dependency_problem)
+
+	setup_command = ""
+	var script := OS.get_executable_path().get_base_dir().path_join("setup-linux.sh")
+	if not FileAccess.file_exists(script):
+		script = ProjectSettings.globalize_path("res://linux_bridge/setup-linux.sh")
+	if missing and FileAccess.file_exists(script):
+		setup_command = "bash '" + script.replace("'", "'\\''") + "'"
+	copy_setup.visible = not setup_command.is_empty()
+	setup_hint.visible = missing
+	if copy_setup.visible:
+		setup_hint.text = "Run the setup command in a terminal, then check again."
+	else:
+		setup_hint.text = "Install Python 3, Xvfb, and the X11 and XTest runtime libraries, then check again."
+
+
+func _copy_setup_command() -> void:
+	DisplayServer.clipboard_set(setup_command)
+	setup_hint.text = "Setup command copied. Paste it into a terminal, then check again."
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_TRANSLATION_CHANGED and is_node_ready() and launch != null:
+		_update_setup_notice()
 
 
 func _input(event: InputEvent) -> void:
@@ -157,10 +253,10 @@ func _command(action: String, index: int, values: Dictionary = {}) -> void:
 
 
 func _launch() -> void:
-	if command.text.strip_edges().is_empty():
-		status.text = "Enter a Linux app command."
+	if pid <= 0 and not _check_dependencies():
 		return
-	_command("launch", panel_index.call(), {"command": command.text})
+	if apps.selected >= 0 and not apps.is_item_disabled(apps.selected):
+		_command("launch", panel_index.call(), {"app_id": apps.get_selected_metadata()})
 
 
 func _stop() -> void:
@@ -179,6 +275,19 @@ func send_gesture(start: Vector3, finish: Vector3, duration: int) -> void:
 	var from := panel_pixel(start, PANEL_SIZE)
 	var to := panel_pixel(finish, PANEL_SIZE)
 	_command("gesture", index, {"start": [from.x, from.y], "end": [to.x, to.y], "duration": duration})
+
+
+func pointer_input(hit: Vector3, button: int, pressed: bool) -> void:
+	var index := int(hit.z)
+	if index not in active or button < 0 or button > 5:
+		return
+	var pixel := panel_pixel(hit, PANEL_SIZE)
+	var x11_button := button
+	if button == MOUSE_BUTTON_RIGHT:
+		x11_button = 3
+	elif button == MOUSE_BUTTON_MIDDLE:
+		x11_button = 2
+	_command("pointer", index, {"xy": [pixel.x, pixel.y], "button": x11_button, "pressed": pressed})
 
 
 func send_key(event: InputEventKey) -> bool:
@@ -209,7 +318,7 @@ func _process(_delta: float) -> void:
 		for index: int in active:
 			if index not in next:
 				restore_texture(index)
-				frame_ids[index] = 0
+				frame_ids.erase(index)
 		active = next
 		var message := tr(str(state.get("message_template", state.get("message", ""))))
 		var args: Array = state.get("message_args", [])
@@ -222,7 +331,7 @@ func _process(_delta: float) -> void:
 		if file == null or file.get_length() != 4 + PANEL_SIZE.x * PANEL_SIZE.y * 4:
 			continue
 		var serial := file.get_32()
-		if serial != frame_ids[index]:
+		if serial != frame_ids.get(index, 0):
 			frame_ids[index] = serial
 			upload_frame(index, file.get_buffer(PANEL_SIZE.x * PANEL_SIZE.y * 4), PANEL_SIZE)
 	if pid > 0 and not OS.is_process_running(pid):

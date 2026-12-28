@@ -60,9 +60,6 @@ msgstr "应用输入模式"
 msgid "App touch mode"
 msgstr "应用触控模式"
 
-msgid "Cannot listen for the XR driver on port 4242 (%s)."
-msgstr "无法在 4242 端口接收 XR 驱动数据（%s）。"
-
 msgid "Cannot open the RayNeo HID interface. Close other glasses apps."
 msgstr "无法打开 RayNeo HID 接口。请关闭其他眼镜应用。"
 
@@ -71,9 +68,6 @@ msgstr "无法打开 RayNeo USB 接口。请关闭其他眼镜应用。"
 
 msgid "Cannot open the local tracking connection."
 msgstr "无法建立本地追踪连接。"
-
-msgid "Cannot start the Windows tracking helper."
-msgstr "无法启动 Windows 追踪程序。"
 
 msgid "Center"
 msgstr "中间"
@@ -336,9 +330,6 @@ msgstr "请以 ADB 模式启动 Shizuku，然后点击「连接 Shizuku」。"
 msgid "Start test panel"
 msgstr "启动测试面板"
 
-msgid "Starting Windows USB tracking…"
-msgstr "正在启动 Windows USB 追踪…"
-
 msgid "Stop external output"
 msgstr "停止外接显示输出"
 
@@ -402,20 +393,11 @@ msgstr "虚拟显示器不可用：%s"
 msgid "Virtual panel stopped."
 msgstr "虚拟面板已关闭。"
 
-msgid "Waiting for XR driver pose on 127.0.0.1:4242"
-msgstr "正在等待 XR 驱动发送姿态数据（127.0.0.1:4242）"
-
 msgid "Waiting for glasses IMU data…"
 msgstr "正在等待眼镜的 IMU 数据…"
 
-msgid "Windows tracking helper stopped. Toggle tracking to restart it."
-msgstr "Windows 追踪程序已停止。关闭再开启追踪即可重启。"
-
 msgid "Workspace"
 msgstr "工作区"
-
-msgid "XR driver live · R to recenter"
-msgstr "XR 驱动已连接 · 按 R 重新居中"
 
 msgid "Xvfb did not start. See xvfb.log."
 msgstr "Xvfb 未启动。请查看 xvfb.log。"
@@ -440,3 +422,90 @@ msgstr "布局"
 
 msgid "Language preference could not be saved."
 msgstr "无法保存语言设置。"
+
+msgid "Copy setup command"
+msgstr "复制安装命令"
+
+msgid "Check again"
+msgstr "再次检查"
+
+msgid "Could not check Linux app panel dependencies."
+msgstr "无法检查 Linux 应用面板的依赖。"
+
+msgid "App panel dependencies missing: %s"
+msgstr "应用面板缺少依赖：%s"
+
+msgid "Run the setup command in a terminal, then check again."
+msgstr "请在终端中运行安装命令，然后再次检查。"
+
+msgid "Install Python 3, Xvfb, and the X11 and XTest runtime libraries, then check again."
+msgstr "请安装 Python 3、Xvfb、X11 和 XTest 运行库，然后再次检查。"
+
+msgid "Setup command copied. Paste it into a terminal, then check again."
+msgstr "已复制安装命令。请粘贴到终端中运行，然后再次检查。"
+
+msgid "Linux USB tracking helper unavailable."
+msgstr "Linux USB 追踪程序不可用。"
+
+msgid "Python 3.8 or newer is required for Linux USB tracking."
+msgstr "Linux USB 追踪需要 Python 3.8 或更高版本。"
+
+msgid "Cannot start the USB tracking helper."
+msgstr "无法启动 USB 追踪程序。"
+
+msgid "Starting USB tracking…"
+msgstr "正在启动 USB 追踪…"
+
+msgid "USB permission denied. Run setup-linux.sh --tracking and reconnect the glasses."
+msgstr "USB 访问被拒绝。请运行 setup-linux.sh --tracking 并重新连接眼镜。"
+
+msgid "USB tracking helper stopped. Toggle tracking to restart it."
+msgstr "USB 追踪程序已停止。关闭再开启追踪即可重启。"
+
+msgid "Panel %d exited. %s"
+msgstr "面板 %d 已退出。%s"
+
+msgid "Add panel"
+msgstr "添加面板"
+
+msgid "Panel %d"
+msgstr "面板 %d"
+
+msgid "Enter VR"
+msgstr "进入 VR"
+
+msgid "Exit VR"
+msgstr "退出 VR"
+
+msgid "Restart in VR"
+msgstr "重启进入 VR"
+
+msgid "Restart to enable the Mobile renderer for VR. Open app panels will close."
+msgstr "重启后使用 Mobile 渲染器进入 VR。打开的应用面板将关闭。"
+
+msgid "OpenXR is unavailable. Check that your headset and OpenXR runtime are running."
+msgstr "OpenXR 不可用。请检查头显和 OpenXR 运行时。"
+
+msgid "VR active · Hold A or X to recenter."
+msgstr "VR 已启用 · 按住 A 或 X 重新居中。"
+
+msgid "OpenXR session ended. Returned to desktop mode."
+msgstr "OpenXR 会话已结束，已返回桌面模式。"
+
+msgid "Waiting for headset tracking…"
+msgstr "正在等待头显追踪…"
+
+msgid "Headset tracking did not start. Returned to desktop mode."
+msgstr "头显追踪未启动，已返回桌面模式。"
+
+msgid "No launchable apps found"
+msgstr "未找到可启动的应用"
+
+msgid "The selected app is no longer available."
+msgstr "所选应用已不可用。"
+
+msgid "Pick a panel, then select an installed app."
+msgstr "选择一个面板，然后选择已安装的应用。"
+
+msgid "Spatial layout"
+msgstr "空间布局"

@@ -39,20 +39,37 @@ func start() -> Error:
 		_show_status("Android USB tracking bridge unavailable.")
 		return ERR_UNAVAILABLE
 
-	var helper := OS.get_executable_path().get_base_dir().path_join("rayliminal-tracking.exe")
-	if not FileAccess.file_exists(helper):
-		_show_status("Keep rayliminal-tracking.exe beside RayLiminal.exe.")
-		return ERR_FILE_NOT_FOUND
+	var linux := OS.get_name() == "Linux"
+	var helper := ""
+	var args := PackedStringArray()
+	if linux:
+		var source := FileAccess.get_file_as_string("res://linux_bridge/rayneo_hid.py")
+		if source.is_empty():
+			_show_status("Linux USB tracking helper unavailable.")
+			return ERR_FILE_NOT_FOUND
+		if OS.execute("python3", PackedStringArray(["-c", "import sys; sys.exit(sys.version_info < (3, 8))"])) != 0:
+			_show_status("Python 3.8 or newer is required for Linux USB tracking.")
+			return ERR_UNAVAILABLE
+		helper = "python3"
+		var encoded := Marshalls.raw_to_base64(source.to_utf8_buffer())
+		args = PackedStringArray(["-c", "import base64; exec(base64.b64decode('%s'))" % encoded])
+	else:
+		helper = OS.get_executable_path().get_base_dir().path_join("rayliminal-tracking.exe")
+		if not FileAccess.file_exists(helper):
+			_show_status("Keep rayliminal-tracking.exe beside RayLiminal.exe.")
+			return ERR_FILE_NOT_FOUND
+
 	var error := socket.bind(0, "127.0.0.1")
 	if error != OK:
 		_show_status("Cannot open the local tracking connection.")
 		return error
-	if OS.create_process(helper, PackedStringArray([str(socket.get_local_port())])) < 0:
+	args.append(str(socket.get_local_port()))
+	if OS.create_process(helper, args) <= 0:
 		socket.close()
-		_show_status("Cannot start the Windows tracking helper.")
+		_show_status("Cannot start the USB tracking helper.")
 		return ERR_CANT_FORK
 	last_heartbeat = Time.get_ticks_msec()
-	_show_status("Starting Windows USB tracking…")
+	_show_status("Starting USB tracking…")
 	return OK
 
 
@@ -81,7 +98,7 @@ func poll() -> Variant:
 		else:
 			_disconnected(state)
 	else:
-		_poll_windows(now)
+		_poll_desktop(now)
 
 	var latest: Variant = null
 	for frame in imu.frames():
@@ -157,7 +174,7 @@ func _send(command: int) -> void:
 		socket.put_packet(PackedByteArray([command]))
 
 
-func _poll_windows(now: int) -> void:
+func _poll_desktop(now: int) -> void:
 	for _index in range(mini(socket.get_available_packet_count(), 256)):
 		var packet := socket.get_packet()
 		var from := socket.get_packet_port()
@@ -176,8 +193,9 @@ func _poll_windows(now: int) -> void:
 				if packet.size() == 5:
 					_connected(packet.decode_u32(1))
 			3: _disconnected("Cannot open the RayNeo HID interface. Close other glasses apps.")
+			4: _disconnected("USB permission denied. Run setup-linux.sh --tracking and reconnect the glasses.")
 	if peer_port != 0 and now >= next_ping:
 		_send(0xfe)
 		next_ping = now + 250
 	if now - last_heartbeat >= TIMEOUT_MS:
-		_disconnected("Windows tracking helper stopped. Toggle tracking to restart it.")
+		_disconnected("USB tracking helper stopped. Toggle tracking to restart it.")

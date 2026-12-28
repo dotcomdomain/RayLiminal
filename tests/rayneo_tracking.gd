@@ -31,7 +31,7 @@ func _initialize() -> void:
 func run() -> void:
 	var success := check_parser() and check_session() and check_motion()
 	if success and "--loopback" in OS.get_cmdline_user_args():
-		success = await check_windows_bridge()
+		success = await check_desktop_bridge()
 	print("RayNeo tracking tests: ", "passed" if success else "failed")
 	quit(0 if success else 1)
 
@@ -93,7 +93,7 @@ func check_motion() -> bool:
 	return imu.update(sample(20000, gravity, yaw)).angle_to(pose) < 0.001
 
 
-func check_windows_bridge() -> bool:
+func check_desktop_bridge() -> bool:
 	var tracking := Tracking.new()
 	if tracking.socket.bind(0, "127.0.0.1") != OK:
 		return false

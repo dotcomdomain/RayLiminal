@@ -5,7 +5,7 @@ const PANEL_SIZE := Vector2i(640, 360)
 var java: Variant
 var menu := AcceptDialog.new()
 var displays := OptionButton.new()
-var package_name := LineEdit.new()
+var apps := OptionButton.new()
 var status := Label.new()
 var touch := CheckButton.new()
 var text_entry := LineEdit.new()
@@ -39,9 +39,9 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 	_button(virtual, "Stop panel", _stop_panel)
 	var launch := HBoxContainer.new()
 	contents.add_child(launch)
-	package_name.placeholder_text = "Android app package, e.g. com.android.settings"
-	package_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	launch.add_child(package_name)
+	apps.fit_to_longest_item = false
+	apps.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	launch.add_child(apps)
 	_button(launch, "Open app", _launch_app)
 	var controls := HBoxContainer.new()
 	contents.add_child(controls)
@@ -72,6 +72,14 @@ func _button(parent: Control, label: String, callback: Callable) -> void:
 func open_menu() -> void:
 	if java != null:
 		_refresh()
+		apps.clear()
+		for entry: String in java.installedApps():
+			var parts := entry.split(":", true, 1)
+			apps.add_item(parts[1])
+			apps.set_item_metadata(apps.item_count - 1, parts[0])
+		if apps.item_count == 0:
+			apps.add_item("No launchable apps found")
+			apps.set_item_disabled(0, true)
 	menu.popup_centered()
 
 
@@ -101,9 +109,8 @@ func _stop_panel() -> void:
 
 
 func _launch_app() -> void:
-	var name := package_name.text.strip_edges()
-	if not name.is_empty():
-		java.launchApp(panel_index.call(), name)
+	if apps.selected >= 0 and not apps.is_item_disabled(apps.selected):
+		java.launchApp(panel_index.call(), str(apps.get_selected_metadata()))
 
 
 func touch_enabled() -> bool:
@@ -116,6 +123,20 @@ func send_gesture(start: Vector3, finish: Vector3, duration: int) -> void:
 	var from := panel_pixel(start, PANEL_SIZE)
 	var to := panel_pixel(finish, PANEL_SIZE)
 	java.panelTouch(int(start.z), from.x, from.y, to.x, to.y, duration)
+
+
+func send_key(event: InputEventKey) -> bool:
+	var index: int = panel_index.call()
+	if menu.visible or java == null or not java.isAppPanel(index) or event.ctrl_pressed or event.alt_pressed or event.meta_pressed:
+		return false
+	var code: int = {KEY_ENTER: 66, KEY_BACKSPACE: 67, KEY_TAB: 61}.get(event.keycode, 0)
+	if code != 0:
+		java.panelKey(index, code)
+	elif event.unicode >= 32 and event.unicode <= 126:
+		java.panelText(index, String.chr(event.unicode))
+	else:
+		return false
+	return true
 
 
 func _send_text() -> void:
@@ -131,7 +152,7 @@ func _process(_delta: float) -> void:
 			message = message % Array(parts.slice(1)).map(func(value: String) -> String: return tr(value))
 		if status.text != message:
 			status.text = message
-	for index in range(captured.size()):
+	for index in java.activePanels():
 		if not java.isPanelActive(index):
 			continue
 		var pixels: Variant = java.pollPanelFrame(index)

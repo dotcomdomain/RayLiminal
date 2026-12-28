@@ -85,7 +85,7 @@ func update(frame: PackedByteArray) -> Variant:
 
 func axes(raw: Vector3) -> Vector3:
 	# Combine the upstream sensor-to-fusion and board-specific NWU mappings
-	# with the same NWU-to-Godot basis used by the Linux OpenTrack receiver.
+	# with the NWU-to-Godot basis.
 	if board == GT_MAX:
 		return Vector3(-raw.z, raw.y, raw.x)
 	return Vector3(-raw.x, raw.z, raw.y)

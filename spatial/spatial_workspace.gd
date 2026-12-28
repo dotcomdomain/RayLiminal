@@ -22,20 +22,22 @@ func _ready() -> void:
 	camera.keep_aspect = Camera3D.KEEP_WIDTH
 	camera.current = true
 	add_child(camera)
-	for index in range(3):
-		var panel := MeshInstance3D.new()
-		var quad := QuadMesh.new()
-		quad.size = Vector2(PANEL_WIDTH, PANEL_HEIGHT)
-		panel.mesh = quad
-		var material := StandardMaterial3D.new()
-		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
-		panel.material_override = material
-		add_child(panel)
-		panels.append(panel)
-		materials.append(material)
-		layouts.append(PackedFloat32Array(DEFAULT_LAYOUT))
-	set_spacing(47.0)
+
+
+func add_panel() -> void:
+	var panel := MeshInstance3D.new()
+	var quad := QuadMesh.new()
+	quad.size = Vector2(PANEL_WIDTH, PANEL_HEIGHT)
+	panel.mesh = quad
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+	panel.material_override = material
+	add_child(panel)
+	panels.append(panel)
+	materials.append(material)
+	layouts.append(PackedFloat32Array(DEFAULT_LAYOUT))
+	_apply_layout(panels.size() - 1)
 
 
 func set_spacing(degrees: float) -> void:
@@ -68,8 +70,12 @@ func reset_layout() -> void:
 
 func _apply_layout(index: int) -> void:
 	var values := layouts[index]
-	var azimuth := deg_to_rad((index - 1) * spacing + values[0])
-	var elevation := deg_to_rad(values[1])
+	var column := index % 7
+	var span := ceili(column / 2.0) * (-1 if column % 2 == 1 else 1)
+	var azimuth := deg_to_rad(span * spacing + values[0])
+	var row := floori(index / 7.0)
+	var level := ceili(row / 2.0) * (1 if row % 2 == 1 else -1)
+	var elevation := deg_to_rad(clampf(level * 23.0 + values[1], -86.0, 86.0))
 	var panel := panels[index]
 	panel.position = Vector3(sin(azimuth) * cos(elevation), sin(elevation), -cos(azimuth) * cos(elevation)) * values[2]
 	panel.scale = Vector3.ONE

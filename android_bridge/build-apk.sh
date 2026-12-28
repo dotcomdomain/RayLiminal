@@ -34,6 +34,15 @@ manifest = root / 'AndroidManifest.xml'
 text = manifest.read_text()
 if 'android.hardware.usb.host' not in text:
     text = text.replace('<application', '<uses-feature android:name="android.hardware.usb.host" android:required="false" />\n    <application', 1)
+if 'android.intent.category.LAUNCHER' not in text.split('<application', 1)[0]:
+    query = '''<intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>'''
+    if '<queries>' in text:
+        text = text.replace('<queries>', '<queries>' + query, 1)
+    else:
+        text = text.replace('<application', '<queries>' + query + '</queries>\n    <application', 1)
 if 'rikka.shizuku.ShizukuProvider' not in text:
     text = text.replace('</application>', '''    <provider
             android:name="rikka.shizuku.ShizukuProvider"
