@@ -4,6 +4,8 @@
 
 RayLiminal 是一个独立的 Godot 4.5 应用原型，可以在三自由度（3DoF）空间中查看应用面板。演示模式会模拟头部转动，无需连接眼镜即可运行。RayLiminal 与网页版 RayNeoPlus 工作台是两个独立的项目。
 
+<img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/b0e4bb9c-758a-4a12-9a76-60115cc64304" />
+
 ## 运行
 
 在 Godot 4.5 中导入 `project.godot`，打开主场景后按 F6，或在任意场景中按 F5。也可以在 RayLiminal 项目目录中运行以下命令。
