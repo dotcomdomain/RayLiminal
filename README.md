@@ -57,7 +57,15 @@ xr_driver_cli --opentrack-app-port 4242
 
 Connect the glasses, let the driver calibrate, and enable **Glasses tracking** in RayLiminal. **Recenter** or R sets the current orientation as straight ahead. The status line shows whether pose data is arriving. If the feed stops, the view stays at the last pose. The first sample after reconnect recenters it. Use only one application listening on UDP port 4242.
 
-The external driver owns USB access, board-specific axis correction and IMU fusion. RayLiminal converts its rotations to the shared Godot coordinate system and updates both the control preview and the scene-only output. The driver should be the only app claiming the glasses' IMU interface. Android and Windows still use simulated head motion in RayLiminal. GT Max hardware behavior is unverified on this integration.
+The external driver owns USB access, board-specific axis correction and IMU fusion. RayLiminal converts its rotations to the shared Godot coordinate system and updates both the control preview and the scene-only output. The driver should be the only app claiming the glasses' IMU interface.
+
+## Direct USB tracking on Android and Windows
+
+Plug in the glasses over USB-C, close any other glasses-control app, and enable **Glasses tracking**. On Android, approve the system USB permission prompt. USB tracking uses Android USB host access independently of Shizuku. On Windows, keep `rayliminal-tracking.exe` beside `RayLiminal.exe`. It uses the Windows HID driver and looks for the GT-series control interface. When the status shows the model and live tracking, face forward and use **Recenter**. The scene uses the same head orientation in the preview and any external presentation.
+
+The USB adapters handle device access and start or stop the IMU stream. `rayneo_imu.gd` owns packet framing, board identification, tick timing, axis conversion and gravity-aided gyro fusion. The current filter corrects pitch and roll against gravity and can drift in yaw. Hardware checks still needed include the GT Max's Windows HID report sizes, Android USB access while video is active, axis signs, drift, and reconnect on both platforms.
+
+Protocol references include the MIT-licensed [RayNeo USB SDK](https://github.com/wheaney/RayNeo-Air-3S-Pro-OpenVR), [DroidDeck's Android USB implementation notes](https://github.com/Droid-Deck/DroidDeck/blob/main/docs/third-party/rayneo/README.md), and [XR Linux Driver's model and axis mappings](https://github.com/wheaney/XRLinuxDriver/blob/main/src/devices/rayneo.c). The native adapters and shared filter are implemented in RayLiminal.
 
 ## Timing notes
 
@@ -67,23 +75,24 @@ RayNeo specifies [120 Hz in 2D and 60 Hz in 3D](https://www.rayneo.com/blogs/new
 
 `spatial_workspace.gd` owns the panel placement, perspective camera, and hit testing. It accepts textures and a quaternion in Godot coordinates. Rendering can respond to new head orientation while reusing the same panel textures. `main.gd` supplies simulated pose and panel sources. Godot presents the resulting image in the app's window.
 
-The Godot renderer is shared across platforms. Android has a virtual display and external presentation bridge. Linux has independent X11 app panels. Linux uses XR Linux Driver for glasses tracking. Desktop compositor-integrated virtual monitors, direct USB motion adapters, glasses controls, and firmware features still need native integrations.
+The Godot renderer is shared across platforms. Android has a virtual display and external presentation bridge. Linux has independent X11 app panels. Linux uses XR Linux Driver for glasses tracking. Android and Windows use their native USB transports. Desktop compositor-integrated virtual monitors, glasses controls and firmware features still need native integrations.
 
 ## Smoke test
 
 ```sh
-godot --headless --path rayliminal -- --smoke-test
+godot --headless --path . -- --smoke-test
+godot --headless --path . --script tests/rayneo_tracking.gd
 ```
 
 Run without `--headless` on a graphical desktop or under Xvfb to also check that the rendered preview contains a panel. The smoke check covers panel selection from simulated poses, recentering, local image loading, and restoring the demo texture, editing and reloading a transformed panel, and all simulated pose rates at 30, 60, and 120 render updates per second.
 
 ## Build the test packages
 
-Use Godot 4.5.1 and its matching export templates. For the bridge-enabled APK, configure the Android SDK, JDK 17 and debug keystore in Godot. Set `ANDROID_SDK_ROOT` and `JAVA_HOME` in the shell. Install the matching Godot Android build template, Android SDK Platform 35, Build Tools 35.0.0 and NDK 28.1.13356709. The script adds the native bridge, the Shizuku provider and its pinned libraries to the generated Gradle project, then exports the debug-signed ARM64 APK. Windows test builds are unsigned.
+Use Godot 4.5.1 and its matching export templates. For the bridge-enabled APK, configure the Android SDK, JDK 17 and debug keystore in Godot. Set `ANDROID_SDK_ROOT` and `JAVA_HOME` in the shell. Install the matching Godot Android build template, Android SDK Platform 35, Build Tools 35.0.0 and NDK 28.1.13356709. The script adds the native bridge, the Shizuku provider and its pinned libraries to the generated Gradle project, then exports the debug-signed ARM64 APK. The Windows script requires a MinGW-w64 x86-64 C++ toolchain and builds two unsigned executables. Distribute both files together.
 
 ```sh
 mkdir -p dist
 godot --headless --path . --export-release "Linux x86_64" dist/RayLiminal.x86_64
-godot --headless --path . --export-release "Windows x86_64" dist/RayLiminal.exe
+./windows_bridge/build.sh
 ./android_bridge/build-apk.sh
 ```

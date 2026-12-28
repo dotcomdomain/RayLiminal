@@ -7,6 +7,7 @@ const Workspace = preload("res://spatial_workspace.gd")
 const DemoPanel = preload("res://demo_panel.gd")
 const PoseSimulator = preload("res://pose_simulator.gd")
 const XRDriverPose = preload("res://xr_driver_pose.gd")
+const RayNeoUsbPose = preload("res://rayneo_usb_pose.gd")
 const LAYOUT_FIELDS := ["Side °", "Height °", "Distance", "Size", "Yaw °", "Pitch °", "Roll °"]
 const PANEL_NAMES := ["Left", "Center", "Right"]
 var settings_path := "user://layout.cfg"
@@ -37,7 +38,8 @@ var simulator := PoseSimulator.new()
 var last_status_time := 0.0
 var last_motion_tick := 0
 var driver_toggle: CheckButton
-var driver_pose := XRDriverPose.new()
+var driver_pose: RefCounted
+var driver_message := ""
 var driver_live := false
 var driver_error := ""
 
@@ -66,7 +68,10 @@ func _ready() -> void:
 	rate_choice.select(PoseSimulator.RATES.find(simulator.rate))
 	rate_choice.item_selected.connect(_set_rate)
 	header.add_child(rate_choice)
-	if OS.get_name() == "Linux":
+	match OS.get_name():
+		"Linux": driver_pose = XRDriverPose.new()
+		"Android", "Windows": driver_pose = RayNeoUsbPose.new()
+	if driver_pose != null:
 		driver_toggle = CheckButton.new()
 		driver_toggle.text = "Glasses tracking"
 		driver_toggle.toggled.connect(_set_driver_tracking)
@@ -315,11 +320,15 @@ func _driver_tracking_enabled() -> bool:
 
 func _set_driver_tracking(enabled: bool) -> void:
 	driver_error = ""
+	driver_message = ""
 	driver_live = false
 	if enabled:
-		var error := driver_pose.start()
+		var error: Error = driver_pose.start()
 		if error != OK:
-			driver_error = "Cannot listen for the XR driver on port 4242 (%s)." % error_string(error)
+			if driver_pose is RayNeoUsbPose:
+				driver_error = driver_pose.message
+			else:
+				driver_error = "Cannot listen for the XR driver on port 4242 (%s)." % error_string(error)
 			driver_toggle.set_pressed_no_signal(false)
 			_update_status()
 			return
@@ -333,15 +342,17 @@ func _set_driver_tracking(enabled: bool) -> void:
 
 
 func _poll_driver_pose() -> void:
-	var was_live := driver_pose.is_live()
+	var was_live: bool = driver_pose.is_live()
 	var pose: Variant = driver_pose.poll()
 	if pose != null:
 		workspace.set_head_pose(pose)
 		if not was_live:
 			workspace.recenter()
-	var live := driver_pose.is_live()
-	if live != driver_live:
+	var live: bool = driver_pose.is_live()
+	var message: String = driver_pose.message if driver_pose is RayNeoUsbPose else ""
+	if live != driver_live or message != driver_message:
 		driver_live = live
+		driver_message = message
 		_update_status()
 
 
@@ -423,6 +434,8 @@ func _update_status() -> void:
 		instruction = "%d simulated samples · %d FPS" % [simulator.samples, Engine.get_frames_per_second()]
 	if _driver_tracking_enabled():
 		instruction = "XR driver live · R to recenter" if driver_live else "Waiting for XR driver pose on 127.0.0.1:4242"
+	if not driver_message.is_empty():
+		instruction = driver_message
 	if not driver_error.is_empty():
 		instruction = driver_error
 	status.text = "%s: %s  ·  %s" % [PANEL_NAMES[selected.selected], source_names[selected.selected], instruction]
@@ -508,6 +521,11 @@ func _load_layout() -> void:
 func _set_spacing(value: float) -> void:
 	workspace.set_spacing(value)
 	save_timer.start()
+
+
+func _exit_tree() -> void:
+	if _driver_tracking_enabled():
+		driver_pose.stop()
 
 
 func _notification(what: int) -> void:

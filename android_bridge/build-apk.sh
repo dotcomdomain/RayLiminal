@@ -32,6 +32,8 @@ import sys
 root = Path(sys.argv[1])
 manifest = root / 'AndroidManifest.xml'
 text = manifest.read_text()
+if 'android.hardware.usb.host' not in text:
+    text = text.replace('<application', '<uses-feature android:name="android.hardware.usb.host" android:required="false" />\n    <application', 1)
 if 'rikka.shizuku.ShizukuProvider' not in text:
     text = text.replace('</application>', '''    <provider
             android:name="rikka.shizuku.ShizukuProvider"
@@ -40,7 +42,7 @@ if 'rikka.shizuku.ShizukuProvider' not in text:
             android:multiprocess="false"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
     </application>''')
-    manifest.write_text(text)
+manifest.write_text(text)
 gradle = root / 'build.gradle'
 text = gradle.read_text()
 if 'dev.rikka.shizuku:provider' not in text:
