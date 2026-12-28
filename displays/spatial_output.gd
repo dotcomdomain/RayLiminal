@@ -1,6 +1,8 @@
 extends Window
 ## A native window with its own camera viewing the shared spatial world.
 
+const HUD = preload("res://displays/glasses_controls.gd")
+var controls := HUD.new()
 var source: Camera3D
 var output_camera := Camera3D.new()
 
@@ -9,6 +11,10 @@ func _ready() -> void:
 	process_priority = 100
 	add_child(output_camera)
 	output_camera.make_current()
+	controls.camera = output_camera
+	controls.draw_cursor = false
+	add_child(controls)
+	focus_exited.connect(controls.cancel_drag)
 	close_requested.connect(stop)
 	window_input.connect(_handle_input)
 	set_process(false)
@@ -30,10 +36,12 @@ func present(preview: Viewport, screen: int) -> void:
 	# Position the native window before entering fullscreen on its monitor.
 	current_screen = screen
 	mode = Window.MODE_FULLSCREEN
+	controls.reset_pointer.call_deferred()
 	set_process(true)
 
 
 func stop() -> void:
+	controls.cancel_drag()
 	hide()
 	set_process(false)
 	source = null
@@ -54,5 +62,7 @@ func _sync_camera() -> void:
 
 
 func _handle_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+	if controls.handle_event(event):
+		set_input_as_handled()
+	elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 		stop()

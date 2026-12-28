@@ -46,6 +46,7 @@ public final class DisplayBridge {
     private final ConcurrentHashMap<Integer, Slot> slots = new ConcurrentHashMap<>();
     private final ExecutorService calls = Executors.newSingleThreadExecutor();
     private final Set<Integer> pending = ConcurrentHashMap.newKeySet();
+    private final Set<Integer> stopAfterLaunch = ConcurrentHashMap.newKeySet();
     private final Shizuku.UserServiceArgs serviceArgs;
     private volatile IPanelService helper;
     private boolean binding;
@@ -108,6 +109,10 @@ public final class DisplayBridge {
         status[0] = template;
         System.arraycopy(values, 0, status, 1, values.length);
         message = status;
+    }
+
+    public boolean isShizukuConnected() {
+        return helper != null;
     }
 
     public boolean isPresenting() {
@@ -328,6 +333,13 @@ public final class DisplayBridge {
                 String result = failure;
                 ui.post(() -> {
                     pending.remove(index);
+                    if (stopAfterLaunch.remove(index)) {
+                        slots.remove(index);
+                        releasePanel(index, next);
+                        if (next != previous) releasePanel(index, previous);
+                        report("Virtual panel stopped.");
+                        return;
+                    }
                     if (closed || host != helper || !result.isEmpty()) {
                         if (next != previous) releasePanel(index, next);
                         if (!closed) {
@@ -400,7 +412,10 @@ public final class DisplayBridge {
 
     public void stopPanel(int index) {
         ui.post(() -> {
-            if (pending.contains(index)) return;
+            if (pending.contains(index)) {
+                stopAfterLaunch.add(index);
+                return;
+            }
             Slot slot = slots.remove(index);
             if (slot != null) releasePanel(index, slot);
             report("Virtual panel stopped.");

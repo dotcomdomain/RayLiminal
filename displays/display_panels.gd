@@ -1,10 +1,15 @@
 extends Node
 ## Shared texture upload and input coordinates for platform display adapters.
 
+signal workspace_action(action: String, index: int)
+
+var workspace: Node3D
+var panel_ids: Array[int] = []
 var preview: SubViewport
 var panel_index: Callable
 var apply_frame: Callable
 var restore_panel: Callable
+var input_toggle := CheckButton.new()
 var captured: Dictionary[int, ImageTexture] = {}
 
 
@@ -16,7 +21,7 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 
 
 func upload_frame(index: int, pixels: PackedByteArray, size: Vector2i) -> void:
-	if pixels.size() != size.x * size.y * 4:
+	if index not in panel_ids or pixels.size() != size.x * size.y * 4:
 		return
 	var image := Image.create_from_data(size.x, size.y, false, Image.FORMAT_RGBA8, pixels)
 	if not captured.has(index) or captured[index].get_size() != Vector2(size):
@@ -50,12 +55,43 @@ func open_menu() -> void:
 
 
 func touch_enabled() -> bool:
-	return false
+	return input_toggle.button_pressed
 
 
 func send_gesture(_start: Vector3, _finish: Vector3, _duration: int) -> void:
 	pass
 
 
-func send_key(_event: InputEventKey) -> bool:
+func send_key(_event: InputEventKey, _from_output := false) -> bool:
 	return false
+
+func app_entries() -> Array:
+	return []
+
+
+func launch_app_panel(_id: int, _app: String) -> void:
+	pass
+
+
+func stop_app_panel(_id: int) -> void:
+	pass
+
+
+func is_live_panel(id: int) -> bool:
+	return captured.has(id)
+
+
+func output_pointer(_hit: Vector3, _button: int, _pressed: bool) -> void:
+	pass
+
+func finish_output_gesture(_start: Vector3, finish: Vector3, button: int, _duration: int) -> void:
+	output_pointer(finish, button, false)
+
+
+func scroll_output(hit: Vector3, steps: int) -> void:
+	for i in range(absi(steps)):
+		output_pointer(hit, MOUSE_BUTTON_WHEEL_UP if steps > 0 else MOUSE_BUTTON_WHEEL_DOWN, true)
+
+
+func output_status() -> String:
+	return ""

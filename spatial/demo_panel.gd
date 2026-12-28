@@ -1,5 +1,6 @@
 extends Control
 
+const APP_ICON = preload("res://assets/rayliminal.png")
 const SURFACE := Vector2i(960, 540)
 const NAMES := ["Project files", "Workspace", "Activity"]
 const TINTS := [Color("#8dbdff"), Color("#83e3bb"), Color("#f5bd8f")]
@@ -42,14 +43,9 @@ func _draw_files(font: Font, accent: Color) -> void:
 		draw_string(font, Vector2(125, y + 51), tr(files[i]), HORIZONTAL_ALIGNMENT_LEFT, -1, 27)
 
 
-func _draw_editor(font: Font, accent: Color) -> void:
-	draw_string(font, Vector2(40, 137), tr("Spatial workspace"), HORIZONTAL_ALIGNMENT_LEFT, -1, 38)
-	draw_string(font, Vector2(40, 188), tr("Drag to look left and right"), HORIZONTAL_ALIGNMENT_LEFT, -1, 27, Color("#b1c3da"))
-	for i in range(3):
-		var x := 40 + i * 300
-		draw_rect(Rect2(x, 242, 280, 164), Color("#202f42"))
-		draw_rect(Rect2(x + 24, 271, 232, 94), accent.darkened(0.60 if i == 1 else 0.77))
-		draw_string(font, Vector2(x + 24, 393), tr(["Left", "Center", "Right"][i]), HORIZONTAL_ALIGNMENT_LEFT, -1, 22)
+func _draw_editor(font: Font, _accent: Color) -> void:
+	draw_texture_rect(APP_ICON, Rect2(423, 154, 114, 114), false)
+	draw_string(font, Vector2(0, 326), tr("Open an app or image"), HORIZONTAL_ALIGNMENT_CENTER, SURFACE.x, 29, Color("#b1c3da"))
 
 
 func _draw_activity(font: Font, accent: Color) -> void:

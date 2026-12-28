@@ -1,0 +1,60 @@
+extends PanelContainer
+
+var controls: Control
+var fingers: Dictionary = {}
+var two_fingers := false
+var travel := 0.0
+var scroll_amount := 0.0
+var gesture_button := 0
+
+
+func _gui_input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		if event.pressed:
+			if fingers.is_empty():
+				two_fingers = false
+				travel = 0.0
+				scroll_amount = 0.0
+			fingers[event.index] = event.position
+			two_fingers = two_fingers or fingers.size() > 1
+		elif fingers.has(event.index):
+			fingers.erase(event.index)
+			if fingers.is_empty() and not two_fingers and travel < 13 and not event.canceled:
+				if gesture_button != 0:
+					_toggle_drag(gesture_button)
+				else:
+					controls.click(MOUSE_BUTTON_LEFT, true)
+					controls.click(MOUSE_BUTTON_LEFT, false)
+		accept_event()
+	elif event is InputEventScreenDrag and fingers.has(event.index):
+		travel += event.relative.length()
+		if fingers.size() == 1 and not two_fingers:
+			controls.move_cursor(event.relative * (controls.size.x / maxf(size.x, 1.0)) * 0.85)
+		elif fingers.size() == 2:
+			if controls.arranging and not controls.show_apps:
+				var other: Vector2 = fingers[fingers.keys()[1] if fingers.keys()[0] == event.index else fingers.keys()[0]]
+				scroll_amount += event.position.distance_to(other) - (fingers[event.index] as Vector2).distance_to(other)
+			else:
+				scroll_amount -= event.relative.y * 0.5
+			if absf(scroll_amount) >= 22:
+				controls.scroll(1 if scroll_amount > 0 else -1)
+				scroll_amount = 0.0
+		fingers[event.index] = event.position
+		accept_event()
+
+
+func _toggle_drag(button: int) -> void:
+	if gesture_button != 0:
+		var old := gesture_button
+		gesture_button = 0
+		controls.click(old, false)
+		if old == button:
+			return
+	controls.click(button, true)
+	gesture_button = button if controls.dragging != 0 else 0
+
+
+func clear() -> void:
+	fingers.clear()
+	gesture_button = 0
+	controls.cancel_drag()

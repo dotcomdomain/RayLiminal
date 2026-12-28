@@ -11,6 +11,7 @@ const DEFAULT_LAYOUT := [0.0, 0.0, DISTANCE, 1.0, 0.0, 0.0, 0.0]
 const MIN_LAYOUT := [-150.0, -65.0, 0.8, 0.35, -70.0, -70.0, -180.0]
 const MAX_LAYOUT := [150.0, 65.0, 8.0, 2.5, 70.0, 70.0, 180.0]
 
+var layout_slots: Array[int] = []
 var layouts: Array[PackedFloat32Array] = []
 var spacing := 47.0
 var reference_pose := Quaternion.IDENTITY
@@ -37,7 +38,20 @@ func add_panel() -> void:
 	panels.append(panel)
 	materials.append(material)
 	layouts.append(PackedFloat32Array(DEFAULT_LAYOUT))
+	var slot := 0
+	while slot in layout_slots:
+		slot += 1
+	layout_slots.append(slot)
 	_apply_layout(panels.size() - 1)
+
+
+func remove_panel(index: int) -> void:
+	panels[index].hide()
+	panels[index].queue_free()
+	panels.remove_at(index)
+	materials.remove_at(index)
+	layouts.remove_at(index)
+	layout_slots.remove_at(index)
 
 
 func set_spacing(degrees: float) -> void:
@@ -70,10 +84,11 @@ func reset_layout() -> void:
 
 func _apply_layout(index: int) -> void:
 	var values := layouts[index]
-	var column := index % 7
+	var slot := layout_slots[index]
+	var column := slot % 7
 	var span := ceili(column / 2.0) * (-1 if column % 2 == 1 else 1)
 	var azimuth := deg_to_rad(span * spacing + values[0])
-	var row := floori(index / 7.0)
+	var row := floori(slot / 7.0)
 	var level := ceili(row / 2.0) * (1 if row % 2 == 1 else -1)
 	var elevation := deg_to_rad(clampf(level * 23.0 + values[1], -86.0, 86.0))
 	var panel := panels[index]
@@ -106,20 +121,28 @@ func panel_at(pixel: Vector2) -> int:
 	return int(panel_hit(pixel).z)
 
 
-func panel_hit(pixel: Vector2) -> Vector3:
-	var direction := camera.project_ray_normal(pixel)
+func panel_hit(pixel: Vector2, view: Camera3D = camera) -> Vector3:
 	var closest := INF
 	var picked := Vector3(0, 0, -1)
 	for index in range(panels.size()):
-		var panel := panels[index]
-		var forward := panel.global_basis.z.normalized()
-		var hit: Variant = Plane(forward, panel.global_position).intersects_ray(camera.global_position, direction)
-		if hit == null:
+		var candidate := panel_coordinates(pixel, view, index)
+		if candidate.z < 0 or candidate.x < 0 or candidate.x > 1 or candidate.y < 0 or candidate.y > 1:
 			continue
-		var point: Vector3 = hit
-		var local := panel.to_local(point)
-		var distance := point.distance_to(camera.global_position)
-		if absf(local.x) <= PANEL_WIDTH / 2.0 and absf(local.y) <= PANEL_HEIGHT / 2.0 and distance < closest:
+		var local := Vector3((candidate.x - 0.5) * PANEL_WIDTH, (0.5 - candidate.y) * PANEL_HEIGHT, 0)
+		var distance := panels[index].to_global(local).distance_squared_to(view.global_position)
+		if distance < closest:
+			picked = candidate
 			closest = distance
-			picked = Vector3(local.x / PANEL_WIDTH + 0.5, 0.5 - local.y / PANEL_HEIGHT, index)
 	return picked
+
+
+func panel_coordinates(pixel: Vector2, view: Camera3D, index: int) -> Vector3:
+	if index < 0 or index >= panels.size():
+		return Vector3(0, 0, -1)
+	var panel := panels[index]
+	var plane := Plane(panel.global_basis.z.normalized(), panel.global_position)
+	var point: Variant = plane.intersects_ray(view.project_ray_origin(pixel), view.project_ray_normal(pixel))
+	if point == null:
+		return Vector3(0, 0, -1)
+	var local := panel.to_local(point)
+	return Vector3(local.x / PANEL_WIDTH + 0.5, 0.5 - local.y / PANEL_HEIGHT, index)

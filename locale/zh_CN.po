@@ -509,3 +509,42 @@ msgstr "选择一个面板，然后选择已安装的应用。"
 
 msgid "Spatial layout"
 msgstr "空间布局"
+
+msgid "Settings"
+msgstr "设置"
+
+msgid "Edit layout"
+msgstr "编辑布局"
+
+msgid "App input"
+msgstr "应用输入"
+
+msgid "Click or tap a live app panel to interact"
+msgstr "点击实时应用面板"
+
+msgid "Open an app or image"
+msgstr "打开应用或图片"
+
+msgid "App"
+msgstr "应用"
+
+msgid "Layout"
+msgstr "布局"
+
+msgid "Close app"
+msgstr "关闭应用"
+
+msgid "Delete panel"
+msgstr "删除面板"
+
+msgid "Trackpad"
+msgstr "触控板"
+
+msgid "Rotate"
+msgstr "旋转"
+
+msgid "Drag"
+msgstr "拖动"
+
+msgid "Swipe to move · Tap to click"
+msgstr "滑动以移动 · 点击以选择"

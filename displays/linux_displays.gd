@@ -15,7 +15,6 @@ var copy_setup: Button
 var setup_command := ""
 var dependency_problem := ""
 var missing_dependencies := PackedStringArray()
-var touch := CheckButton.new()
 var screens := ItemList.new()
 var spatial_output := SpatialOutput.new()
 var instance_dir := ""
@@ -71,6 +70,7 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 	spatial_output.title = "RayLiminal Spatial Output"
 	spatial_output.visible = false
 	spatial_output.force_native = true
+	spatial_output.controls.adapter = self
 	add_child(spatial_output)
 	var row := HBoxContainer.new()
 	contents.add_child(row)
@@ -80,8 +80,6 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 	launch = add_button(row, "Open app", _launch)
 	var controls := HBoxContainer.new()
 	contents.add_child(controls)
-	touch.text = "App input mode"
-	controls.add_child(touch)
 	add_button(controls, "Stop panel", _stop)
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	status.text = "Pick a panel, then select an installed app."
@@ -252,6 +250,25 @@ func _command(action: String, index: int, values: Dictionary = {}) -> void:
 		status.text = "Could not submit the Linux display command."
 
 
+func app_entries() -> Array:
+	var entries: Variant = _query_helper(FileAccess.get_file_as_string(HELPER), "--apps")
+	return entries if entries is Array else []
+
+
+func launch_app_panel(id: int, app: String) -> void:
+	if id >= 0 and (pid > 0 or _check_dependencies()):
+		_command("launch", id, {"app_id": app})
+
+
+func stop_app_panel(id: int) -> void:
+	if pid > 0 and id >= 0:
+		_command("stop", id)
+
+
+func output_pointer(hit: Vector3, button: int, pressed: bool) -> void:
+	pointer_input(hit, button, pressed)
+
+
 func _launch() -> void:
 	if pid <= 0 and not _check_dependencies():
 		return
@@ -263,9 +280,6 @@ func _stop() -> void:
 	if pid > 0:
 		_command("stop", panel_index.call())
 
-
-func touch_enabled() -> bool:
-	return touch.button_pressed
 
 
 func send_gesture(start: Vector3, finish: Vector3, duration: int) -> void:
@@ -290,9 +304,9 @@ func pointer_input(hit: Vector3, button: int, pressed: bool) -> void:
 	_command("pointer", index, {"xy": [pixel.x, pixel.y], "button": x11_button, "pressed": pressed})
 
 
-func send_key(event: InputEventKey) -> bool:
+func send_key(event: InputEventKey, from_output := false) -> bool:
 	var index: int = panel_index.call()
-	if menu.visible or not touch_enabled() or index not in active or event.ctrl_pressed or event.alt_pressed or event.meta_pressed:
+	if (not from_output and (menu.visible or not touch_enabled())) or index not in active or event.ctrl_pressed or event.alt_pressed or event.meta_pressed:
 		return false
 	var key: String = {
 		KEY_BACKSPACE: "BackSpace", KEY_ENTER: "Return", KEY_TAB: "Tab", KEY_ESCAPE: "Escape",
@@ -342,3 +356,7 @@ func _process(_delta: float) -> void:
 		active.clear()
 		pid = -1
 		set_process(false)
+
+
+func output_status() -> String:
+	return status.text

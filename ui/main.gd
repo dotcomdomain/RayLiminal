@@ -5,6 +5,8 @@ const LinuxDisplays = preload("res://displays/linux_displays.gd")
 const DisplayPanels = preload("res://displays/display_panels.gd")
 const Workspace = preload("res://spatial/spatial_workspace.gd")
 const VrSession = preload("res://xr/vr_session.gd")
+const WorkspaceTheme = preload("res://ui/workspace_theme.gd")
+const APP_ICON = preload("res://assets/rayliminal.png")
 const DemoPanel = preload("res://spatial/demo_panel.gd")
 const PoseSimulator = preload("res://tracking/pose_simulator.gd")
 const RayNeoUsbPose = preload("res://tracking/rayneo_usb_pose.gd")
@@ -17,6 +19,9 @@ var language_path := "user://language.cfg"
 var workspace := Workspace.new()
 var preview := SubViewportContainer.new()
 var scene := SubViewport.new()
+var panel_ids: Array[int] = []
+var demo_surfaces: Array[SubViewport] = []
+var next_id := 0
 var demo_textures: Array[ViewportTexture] = []
 var selected := OptionButton.new()
 var language := OptionButton.new()
@@ -36,7 +41,7 @@ var app_touch_start := Vector3(0, 0, -1)
 var app_touch_time := 0
 var mouse_panel_hit := Vector3(0, 0, -1)
 var editing := CheckButton.new()
-var inspector := GridContainer.new()
+var inspector := HFlowContainer.new()
 var layout_fields: Array[SpinBox] = []
 var spacing := HSlider.new()
 var save_timer := Timer.new()
@@ -57,26 +62,29 @@ func _ready() -> void:
 	if testing:
 		settings_path = "user://smoke-layout-%d.cfg" % Time.get_ticks_usec()
 	var language_index := _load_language()
-	theme = _build_theme()
+	theme = WorkspaceTheme.make()
 	var stack := VBoxContainer.new()
 	stack.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	stack.add_theme_constant_override("separation", 0)
 	add_child(stack)
 
 	var header := _bar(stack)
+	var brand := HBoxContainer.new()
+	brand.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	brand.add_theme_constant_override("separation", 7)
+	header.add_child(brand)
+	var mark := TextureRect.new()
+	mark.texture = APP_ICON
+	mark.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	mark.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	mark.custom_minimum_size = Vector2(34, 34)
+	mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	brand.add_child(mark)
 	var heading := Label.new()
 	heading.text = "RayLiminal"
-	heading.add_theme_font_size_override("font_size", 24)
-	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	header.add_child(heading)
-	sweep.text = "Motion sweep"
-	sweep.toggled.connect(_set_sweep)
-	header.add_child(sweep)
-	for hz in PoseSimulator.RATES:
-		rate_choice.add_item("", hz)
-	rate_choice.select(PoseSimulator.RATES.find(simulator.rate))
-	rate_choice.item_selected.connect(_set_rate)
-	header.add_child(rate_choice)
+	heading.add_theme_font_size_override("font_size", 22)
+	brand.add_child(heading)
+
 	if OS.get_name() in ["Linux", "Android", "Windows"]:
 		driver_pose = RayNeoUsbPose.new()
 		driver_toggle = CheckButton.new()
@@ -87,6 +95,10 @@ func _ready() -> void:
 	fullscreen.text = "Fullscreen"
 	fullscreen.pressed.connect(_toggle_fullscreen)
 	header.add_child(fullscreen)
+	var settings := Button.new()
+	settings.text = "Settings"
+	settings.toggle_mode = true
+	header.add_child(settings)
 
 	preview.stretch = true
 	preview.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -102,49 +114,94 @@ func _ready() -> void:
 		"Linux": displays = LinuxDisplays.new()
 	if displays != null:
 		add_child(displays)
-		displays.setup(scene, func() -> int: return selected.selected, _show_platform_frame, _restore_panel)
-		_button(header, "Displays", displays.open_menu)
+		displays.setup(scene, func() -> int: return _panel_id(selected.selected), _show_platform_frame, _restore_platform_panel)
+		displays.workspace = workspace
+		displays.panel_ids = panel_ids
+		displays.workspace_action.connect(_workspace_action)
 
 	var footer := _bar(stack)
 	selected.item_selected.connect(func(_index: int) -> void: _refresh_inspector())
+	selected.fit_to_longest_item = false
+	selected.custom_minimum_size.x = 110
 	footer.add_child(selected)
-	_button(footer, "Add panel", _add_panel_from_ui)
+	_button(footer, "Add panel", _add_panel_from_ui).theme_type_variation = &"PrimaryButton"
+	_button(footer, "Delete panel", _delete_panel.bind(-1))
+	if displays != null:
+		_button(footer, "Displays", displays.open_menu)
+		displays.input_toggle.text = "App input"
+		displays.input_toggle.toggled.connect(func(_enabled: bool) -> void: _update_status())
+		footer.add_child(displays.input_toggle)
+		if displays is AndroidDisplays:
+			footer.add_child(displays.trackpad_button)
 	_button(footer, "Open image", _open_image)
 	_button(footer, "Demo", _restore_demo)
-	editing.text = "Edit panels"
+	editing.text = "Edit layout"
 	editing.toggled.connect(_set_editing)
 	footer.add_child(editing)
-	_button(footer, "Reset layout", _reset_layout)
+
 	var inspector_row := _bar(stack)
-	inspector_row.add_child(inspector)
-	inspector.columns = LAYOUT_FIELDS.size()
+	var layout_controls := VBoxContainer.new()
+	layout_controls.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	layout_controls.add_theme_constant_override("separation", 6)
+	inspector_row.add_child(layout_controls)
+	layout_controls.add_child(inspector)
+	# Keep labels attached to their fields when the inspector wraps.
 	inspector.add_theme_constant_override("h_separation", 10)
-	for name in LAYOUT_FIELDS:
-		var label := Label.new()
-		label.text = name
-		inspector.add_child(label)
 	for field in range(LAYOUT_FIELDS.size()):
+		var column := VBoxContainer.new()
+		var label := Label.new()
+		label.text = LAYOUT_FIELDS[field]
+		label.theme_type_variation = &"QuietLabel"
+		column.add_child(label)
 		var input := SpinBox.new()
 		input.min_value = Workspace.MIN_LAYOUT[field]
 		input.max_value = Workspace.MAX_LAYOUT[field]
 		input.step = 0.05 if field in [2, 3] else 1.0
-		input.custom_minimum_size.x = 75
+		input.custom_minimum_size.x = 76
 		input.value_changed.connect(_change_field.bind(field))
 		layout_fields.append(input)
-		inspector.add_child(input)
-	inspector_row.visible = false
-	editing.toggled.connect(func(enabled: bool) -> void: inspector_row.visible = enabled)
+		column.add_child(input)
+		inspector.add_child(column)
+	inspector_row.get_parent().hide()
+	editing.toggled.connect(func(enabled: bool) -> void:
+		inspector_row.get_parent().visible = enabled
+	)
+
+	var settings_row := _bar(stack)
+	settings_row.get_parent().hide()
+	settings.toggled.connect(func(enabled: bool) -> void: settings_row.get_parent().visible = enabled)
+	var language_label := Label.new()
+	language_label.text = "Language"
+	language_label.theme_type_variation = &"QuietLabel"
+	settings_row.add_child(language_label)
+	settings_row.add_child(language)
+	sweep.text = "Motion sweep"
+	sweep.toggled.connect(_set_sweep)
+	settings_row.add_child(sweep)
+	for hz in PoseSimulator.RATES:
+		rate_choice.add_item("", hz)
+	rate_choice.select(PoseSimulator.RATES.find(simulator.rate))
+	rate_choice.item_selected.connect(_set_rate)
+	settings_row.add_child(rate_choice)
+
 	var session_row := _bar(stack)
-	session_row.add_child(status)
+	status.theme_type_variation = &"QuietLabel"
+	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	status.custom_minimum_size.x = 260
 	status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	session_row.add_child(status)
 	if OS.get_name() in ["Linux", "Windows"]:
 		vr = VrSession.new()
 		add_child(vr)
 		vr.changed.connect(_vr_changed)
 		vr_button.text = "Enter VR"
 		vr_button.pressed.connect(_toggle_vr)
-		session_row.add_child(vr_button)
-		_bar(stack).add_child(vr_status)
+		header.add_child(vr_button)
+		vr_status.theme_type_variation = &"QuietLabel"
+		vr_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		vr_status.custom_minimum_size.x = 260
+		vr_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		session_row.add_child(vr_status)
 		vr_status.hide()
 		if "--vr" in OS.get_cmdline_user_args() or "--vr" in OS.get_cmdline_args():
 			_start_vr_from_cli.call_deferred()
@@ -171,15 +228,17 @@ func _ready() -> void:
 	spacing.value_changed.connect(_set_spacing)
 	var spacing_label := Label.new()
 	spacing_label.text = "Spacing"
-	footer.add_child(spacing_label)
-	footer.add_child(spacing)
+	var layout_actions := HBoxContainer.new()
+	layout_controls.add_child(layout_actions)
+	layout_actions.add_child(spacing_label)
+	layout_actions.add_child(spacing)
+	_button(layout_actions, "Reset layout", _reset_layout)
 	language.tooltip_text = "Language"
 	language.add_item("System language")
 	language.add_item("English")
 	language.add_item("简体中文")
 	language.select(language_index)
 	language.item_selected.connect(_change_language)
-	footer.add_child(language)
 	status.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 	_refresh_translation()
 	_refresh_inspector()
@@ -229,9 +288,52 @@ func _add_panel_from_ui() -> void:
 	save_timer.start()
 
 
+func _panel_id(index: int) -> int:
+	return panel_ids[index] if index >= 0 and index < panel_ids.size() else -1
+
+
+func _to_device_hit(hit: Vector3) -> Vector3:
+	return Vector3(hit.x, hit.y, _panel_id(int(hit.z)))
+
+
+func _workspace_action(action: String, index: int) -> void:
+	match action:
+		"select": _select_app_panel(index)
+		"add": _add_panel_from_ui()
+		"delete": _delete_panel(index)
+		"edit": _refresh_inspector(); save_timer.start()
+		"recenter": _recenter()
+
+
+func _delete_panel(index: int) -> void:
+	if index < 0:
+		index = selected.selected
+	if index < 0 or index >= panel_ids.size():
+		return
+	var id := panel_ids[index]
+	panel_ids.remove_at(index)
+	if displays != null:
+		displays.stop_app_panel(id)
+		displays.captured.erase(id)
+	workspace.remove_panel(index)
+	demo_surfaces[index].queue_free()
+	demo_surfaces.remove_at(index)
+	demo_textures.remove_at(index)
+	source_names.remove_at(index)
+	selected.remove_item(index)
+	if panel_ids.is_empty():
+		_add_panel()
+	selected.select(mini(index, panel_ids.size() - 1))
+	_refresh_translation()
+	_refresh_inspector()
+	save_timer.start()
+
+
 func _add_panel() -> void:
 	var index := workspace.panels.size()
 	workspace.add_panel()
+	panel_ids.append(next_id)
+	next_id += 1
 	source_names.append("Demo")
 	selected.add_item(tr("Panel %d") % (index + 1))
 	if index == 0:
@@ -245,45 +347,34 @@ func _add_panel() -> void:
 	surface.add_child(demo)
 	add_child(surface)
 	var texture := surface.get_texture()
+	demo_surfaces.append(surface)
 	demo_textures.append(texture)
 	workspace.set_panel_texture(index, texture)
 
 
-func _bar(stack: VBoxContainer) -> HBoxContainer:
-	var margin := MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 16)
-	margin.add_theme_constant_override("margin_right", 16)
-	margin.add_theme_constant_override("margin_top", 8)
-	margin.add_theme_constant_override("margin_bottom", 8)
-	stack.add_child(margin)
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 10)
-	margin.add_child(row)
+func _bar(stack: VBoxContainer) -> HFlowContainer:
+	var frame := PanelContainer.new()
+	var chrome := WorkspaceTheme.control_box(WorkspaceTheme.CHROME)
+	chrome.set_corner_radius_all(0)
+	chrome.content_margin_left = 16
+	chrome.content_margin_right = 16
+	chrome.content_margin_top = 7
+	chrome.content_margin_bottom = 7
+	frame.add_theme_stylebox_override("panel", chrome)
+	stack.add_child(frame)
+	var row := HFlowContainer.new()
+	row.add_theme_constant_override("h_separation", 8)
+	row.add_theme_constant_override("v_separation", 6)
+	frame.add_child(row)
 	return row
 
 
-func _button(row: HBoxContainer, caption: String, action: Callable) -> void:
+func _button(row: Container, caption: String, action: Callable) -> Button:
 	var button := Button.new()
 	button.text = caption
 	button.pressed.connect(action)
 	row.add_child(button)
-
-
-func _build_theme() -> Theme:
-	var result := Theme.new()
-	result.default_font_size = 16
-	for type in [&"Button", &"OptionButton"]:
-		for state in [&"normal", &"hover", &"pressed"]:
-			var box := StyleBoxFlat.new()
-			box.bg_color = Color("#24394a") if state != &"normal" else Color("#172635")
-			box.set_corner_radius_all(8)
-			box.content_margin_left = 13
-			box.content_margin_right = 13
-			box.content_margin_top = 10
-			box.content_margin_bottom = 10
-			result.set_stylebox(state, type, box)
-	result.set_color(&"font_color", &"Label", Color("#deecfa"))
-	return result
+	return button
 
 
 func _look_input(event: InputEvent) -> void:
@@ -298,7 +389,7 @@ func _look_input(event: InputEvent) -> void:
 					elif not event.pressed and mouse_panel_hit.z >= 0:
 						hit = mouse_panel_hit
 						mouse_panel_hit.z = -1
-				displays.pointer_input(hit, event.button_index, event.pressed)
+				displays.pointer_input(_to_device_hit(hit), event.button_index, event.pressed)
 				preview.accept_event()
 			elif event.button_index == MOUSE_BUTTON_LEFT:
 				_app_pointer(event.position, event.pressed)
@@ -306,7 +397,7 @@ func _look_input(event: InputEvent) -> void:
 		elif event is InputEventMouseMotion and displays is LinuxDisplays:
 			var hit := workspace.panel_hit(event.position)
 			if mouse_panel_hit.z < 0 or mouse_panel_hit.z == hit.z:
-				displays.pointer_input(hit, 0, false)
+				displays.pointer_input(_to_device_hit(hit), 0, false)
 				if mouse_panel_hit.z >= 0:
 					mouse_panel_hit = hit
 		return
@@ -324,6 +415,8 @@ func _look_input(event: InputEvent) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if displays is AndroidDisplays and displays.trackpad_dialog.visible:
+		return
 	# Touch input arrives at the window. Convert it to preview coordinates before picking.
 	if event is InputEventScreenTouch:
 		if event.pressed and look_touch == -1 and preview.get_global_rect().has_point(event.position):
@@ -366,7 +459,7 @@ func _app_pointer(pixel: Vector2, pressed: bool) -> void:
 			_select_app_panel(int(hit.z))
 	else:
 		if hit.z >= 0 and hit.z == app_touch_start.z:
-			displays.send_gesture(app_touch_start, hit, Time.get_ticks_msec() - app_touch_time)
+			displays.send_gesture(_to_device_hit(app_touch_start), _to_device_hit(hit), Time.get_ticks_msec() - app_touch_time)
 		app_touch_start.z = -1
 
 
@@ -396,7 +489,7 @@ func _drag(relative: Vector2) -> void:
 		_refresh_inspector()
 		save_timer.start()
 	else:
-		_rotate(relative * -0.22)
+		_rotate(relative * 0.22)
 
 
 func _process(_delta: float) -> void:
@@ -581,6 +674,8 @@ func _update_status() -> void:
 	if selected.selected < 0:
 		return
 	var instruction := "Drag to move panel · WASD to look" if editing.button_pressed else "Drag or use WASD to look"
+	if _app_input_enabled():
+		instruction = "Click or tap a live app panel to interact"
 	if sweep.button_pressed:
 		instruction = tr("%d simulated samples · %d FPS") % [simulator.samples, Engine.get_frames_per_second()]
 	if not driver_message.is_empty():
@@ -637,12 +732,21 @@ func _load_image(path: String) -> void:
 	_update_status()
 
 
-func _show_platform_frame(index: int, texture: Texture2D) -> void:
+func _show_platform_frame(id: int, texture: Texture2D) -> void:
+	var index := panel_ids.find(id)
+	if index < 0:
+		return
 	workspace.set_panel_texture(index, texture)
 	if source_names[index] != "Live display":
 		source_names[index] = "Live display"
 		if selected.selected == index:
 			_update_status()
+
+
+func _restore_platform_panel(id: int) -> void:
+	var index := panel_ids.find(id)
+	if index >= 0:
+		_restore_panel(index)
 
 
 func _restore_demo() -> void:
@@ -665,6 +769,14 @@ func _load_layout() -> void:
 	var count := LEGACY_PANELS.size() if legacy else maxi(int(config.get_value("workspace", "panel_count", 1)), 1)
 	while workspace.panels.size() < count:
 		_add_panel()
+	var slots: Variant = config.get_value("workspace", "layout_slots", [])
+	if slots is Array and slots.size() == workspace.panels.size():
+		var unique := {}
+		for slot in slots:
+			if slot is int and slot >= 0:
+				unique[slot] = true
+		if unique.size() == slots.size():
+			workspace.layout_slots.assign(slots)
 	for index in range(count):
 		var source: int = [1, 0, 2][index] if legacy else index
 		var key: String = LEGACY_PANELS[source] if legacy else str(source)
@@ -699,6 +811,7 @@ func _save_layout() -> void:
 	var config := ConfigFile.new()
 	config.set_value("workspace", "spacing", spacing.value)
 	config.set_value("workspace", "panel_count", workspace.panels.size())
+	config.set_value("workspace", "layout_slots", workspace.layout_slots)
 	for index in range(workspace.panels.size()):
 		config.set_value("panels", str(index), workspace.layouts[index])
 	if config.save(settings_path) != OK:
@@ -718,6 +831,9 @@ func _smoke_test() -> void:
 	var left := workspace.panel_at(center) == 1
 	_recenter()
 	var reset := workspace.panel_at(center) == 0
+	_drag(Vector2(40, 20))
+	var reversed_pan := angles.x > 0.0 and angles.y > 0.0
+	_recenter()
 	var test_image := Image.create_empty(32, 64, false, Image.FORMAT_RGBA8)
 	test_image.fill(Color.DARK_CYAN)
 	var test_path := "user://smoke-image-%d.png" % Time.get_ticks_usec()
@@ -729,6 +845,11 @@ func _smoke_test() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(test_path))
 	var edited := _test_layout(center)
 	var timed := _test_sample_rates()
+	var survivor := panel_ids[2]
+	var position_before_delete := workspace.panels[2].position
+	_delete_panel(1)
+	var deleted_cleanly := panel_ids.size() == 4 and panel_ids[1] == survivor and workspace.panels[1].position.is_equal_approx(position_before_delete)
+	save_timer.stop()
 	var rendered := true
 	if DisplayServer.get_name() != "headless":
 		await RenderingServer.frame_post_draw
@@ -736,8 +857,8 @@ func _smoke_test() -> void:
 		var pixel := frame.get_pixel(frame.get_width() / 2, frame.get_height() / 2)
 		var corner := frame.get_pixel(0, 0)
 		rendered = Vector3(pixel.r, pixel.g, pixel.b).distance_to(Vector3(corner.r, corner.g, corner.b)) > 0.04
-	var passed: bool = starts_with_one and straight and left and reset and saved and loaded and restored and edited and timed and rendered
-	print("RayLiminal smoke test: ", "passed" if passed else [straight, left, reset, saved, loaded, restored, edited, timed, rendered])
+	var passed: bool = starts_with_one and straight and left and reset and reversed_pan and saved and loaded and restored and edited and timed and deleted_cleanly and rendered
+	print("RayLiminal smoke test: ", "passed" if passed else [straight, left, reset, reversed_pan, saved, loaded, restored, edited, timed, deleted_cleanly, rendered])
 	get_tree().quit(0 if passed else 1)
 
 
