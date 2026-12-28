@@ -45,6 +45,20 @@ Each live panel is a private Xvfb display. This works when RayLiminal itself is 
 
 Godot handles the shared spatial layout, panel hit-testing, texture upload, and normalized input coordinates. The Linux and Android adapters handle native display creation, frame delivery, and app input.
 
+## RayNeo GT / GT Max tracking on Linux
+
+RayLiminal reads the OpenTrack output from [XR Linux Driver](https://github.com/wheaney/XRLinuxDriver#supported-devices). Use the upstream driver version that lists GT / GT Max support (2.12.x or newer). [Install the base driver](https://github.com/wheaney/XRLinuxDriver#setup) and configure its OpenTrack output:
+
+```sh
+xr_driver_cli --opentrack-app
+xr_driver_cli --opentrack-app-ip 127.0.0.1
+xr_driver_cli --opentrack-app-port 4242
+```
+
+Connect the glasses, let the driver calibrate, and enable **Glasses tracking** in RayLiminal. **Recenter** or R sets the current orientation as straight ahead. The status line shows whether pose data is arriving. If the feed stops, the view stays at the last pose. The first sample after reconnect recenters it. Use only one application listening on UDP port 4242.
+
+The external driver owns USB access, board-specific axis correction and IMU fusion. RayLiminal converts its rotations to the shared Godot coordinate system and updates both the control preview and the scene-only output. The driver should be the only app claiming the glasses' IMU interface. Android and Windows still use simulated head motion in RayLiminal. GT Max hardware behavior is unverified on this integration.
+
 ## Timing notes
 
 RayNeo specifies [120 Hz in 2D and 60 Hz in 3D](https://www.rayneo.com/blogs/news/rayneo-gt-max-refresh-rate-ppd-explained) for panel refresh. The GT Max USB IMU delivery rate and latency are unverified. [RayNeo Spatial reports about 118 Hz](https://github.com/william2535/ray-neo-fix/releases) for the Air 4 Pro on one setup. The other rates are simulation scenarios. The simulated timeline advances independently of the display refresh. Each render frame uses the most recent simulated pose. It does not simulate USB transport or benchmark motion-to-photon latency.
@@ -53,7 +67,7 @@ RayNeo specifies [120 Hz in 2D and 60 Hz in 3D](https://www.rayneo.com/blogs/new
 
 `spatial_workspace.gd` owns the panel placement, perspective camera, and hit testing. It accepts textures and a quaternion in Godot coordinates. Rendering can respond to new head orientation while reusing the same panel textures. `main.gd` supplies simulated pose and panel sources. Godot presents the resulting image in the app's window.
 
-The Godot renderer is shared across platforms. Android has a virtual display and external presentation bridge. Linux has independent X11 app panels. Desktop compositor-integrated virtual monitors, GT/GT Max USB motion data, glasses controls, and firmware features still need native integrations.
+The Godot renderer is shared across platforms. Android has a virtual display and external presentation bridge. Linux has independent X11 app panels. Linux uses XR Linux Driver for glasses tracking. Desktop compositor-integrated virtual monitors, direct USB motion adapters, glasses controls, and firmware features still need native integrations.
 
 ## Smoke test
 

@@ -6,6 +6,7 @@ const DisplayPanels = preload("res://display_panels.gd")
 const Workspace = preload("res://spatial_workspace.gd")
 const DemoPanel = preload("res://demo_panel.gd")
 const PoseSimulator = preload("res://pose_simulator.gd")
+const XRDriverPose = preload("res://xr_driver_pose.gd")
 const LAYOUT_FIELDS := ["Side °", "Height °", "Distance", "Size", "Yaw °", "Pitch °", "Roll °"]
 const PANEL_NAMES := ["Left", "Center", "Right"]
 var settings_path := "user://layout.cfg"
@@ -35,6 +36,10 @@ var rate_choice := OptionButton.new()
 var simulator := PoseSimulator.new()
 var last_status_time := 0.0
 var last_motion_tick := 0
+var driver_toggle: CheckButton
+var driver_pose := XRDriverPose.new()
+var driver_live := false
+var driver_error := ""
 
 
 func _ready() -> void:
@@ -61,6 +66,11 @@ func _ready() -> void:
 	rate_choice.select(PoseSimulator.RATES.find(simulator.rate))
 	rate_choice.item_selected.connect(_set_rate)
 	header.add_child(rate_choice)
+	if OS.get_name() == "Linux":
+		driver_toggle = CheckButton.new()
+		driver_toggle.text = "Glasses tracking"
+		driver_toggle.toggled.connect(_set_driver_tracking)
+		header.add_child(driver_toggle)
 	_button(header, "Recenter", _recenter)
 	fullscreen.text = "Fullscreen"
 	fullscreen.pressed.connect(_toggle_fullscreen)
@@ -284,6 +294,9 @@ func _drag(relative: Vector2) -> void:
 
 
 func _process(_delta: float) -> void:
+	if _driver_tracking_enabled():
+		_poll_driver_pose()
+		return
 	if not sweep.button_pressed:
 		return
 	var now := Time.get_ticks_usec()
@@ -293,6 +306,42 @@ func _process(_delta: float) -> void:
 		workspace.set_head_pose(simulator.pose)
 	if simulator.elapsed - last_status_time >= 0.25:
 		last_status_time = simulator.elapsed
+		_update_status()
+
+
+func _driver_tracking_enabled() -> bool:
+	return driver_toggle != null and driver_toggle.button_pressed
+
+
+func _set_driver_tracking(enabled: bool) -> void:
+	driver_error = ""
+	driver_live = false
+	if enabled:
+		var error := driver_pose.start()
+		if error != OK:
+			driver_error = "Cannot listen for the XR driver on port 4242 (%s)." % error_string(error)
+			driver_toggle.set_pressed_no_signal(false)
+			_update_status()
+			return
+		sweep.set_pressed_no_signal(false)
+	sweep.disabled = enabled
+	rate_choice.disabled = enabled
+	if not enabled:
+		driver_pose.stop()
+		_recenter()
+	_update_status()
+
+
+func _poll_driver_pose() -> void:
+	var was_live := driver_pose.is_live()
+	var pose: Variant = driver_pose.poll()
+	if pose != null:
+		workspace.set_head_pose(pose)
+		if not was_live:
+			workspace.recenter()
+	var live := driver_pose.is_live()
+	if live != driver_live:
+		driver_live = live
 		_update_status()
 
 
@@ -319,6 +368,8 @@ func _set_rate(index: int) -> void:
 
 
 func _rotate(degrees: Vector2) -> void:
+	if _driver_tracking_enabled():
+		return
 	if sweep.button_pressed:
 		sweep.button_pressed = false
 	angles.x = wrapf(angles.x + degrees.x, -180.0, 180.0)
@@ -350,7 +401,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 
 func _recenter() -> void:
-	if sweep.button_pressed:
+	if sweep.button_pressed or _driver_tracking_enabled():
 		workspace.recenter()
 		return
 	# For the simulated pose adapter, reset its input to the nominal straight-ahead pose.
@@ -370,6 +421,10 @@ func _update_status() -> void:
 	var instruction := "Drag to move panel · WASD to look" if editing.button_pressed else "Drag or use WASD to look"
 	if sweep.button_pressed:
 		instruction = "%d simulated samples · %d FPS" % [simulator.samples, Engine.get_frames_per_second()]
+	if _driver_tracking_enabled():
+		instruction = "XR driver live · R to recenter" if driver_live else "Waiting for XR driver pose on 127.0.0.1:4242"
+	if not driver_error.is_empty():
+		instruction = driver_error
 	status.text = "%s: %s  ·  %s" % [PANEL_NAMES[selected.selected], source_names[selected.selected], instruction]
 
 
