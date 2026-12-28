@@ -438,8 +438,8 @@ msgstr "应用面板缺少依赖：%s"
 msgid "Run the setup command in a terminal, then check again."
 msgstr "请在终端中运行安装命令，然后再次检查。"
 
-msgid "Install Python 3, Xvfb, and the X11 and XTest runtime libraries, then check again."
-msgstr "请安装 Python 3、Xvfb、X11 和 XTest 运行库，然后再次检查。"
+msgid "Install Python 3, Xvfb, Openbox, and the X11 and XTest runtime libraries, then check again."
+msgstr "请安装 Python 3、Xvfb、Openbox、X11 和 XTest 运行库，然后再次检查。"
 
 msgid "Setup command copied. Paste it into a terminal, then check again."
 msgstr "已复制安装命令。请粘贴到终端中运行，然后再次检查。"

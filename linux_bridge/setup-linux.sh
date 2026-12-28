@@ -22,15 +22,15 @@ install_packages() {
     if command -v apt-get >/dev/null; then
         manager=(apt-get install)
         tracking=(python3)
-        panels=(xvfb libx11-6 libxtst6)
+        panels=(xvfb libx11-6 libxtst6 openbox)
     elif command -v dnf >/dev/null; then
         manager=(dnf install)
         tracking=(python3)
-        panels=(xorg-x11-server-Xvfb libX11 libXtst)
+        panels=(xorg-x11-server-Xvfb libX11 libXtst openbox)
     elif command -v pacman >/dev/null; then
         manager=(pacman -S --needed)
         tracking=(python)
-        panels=(xorg-server-xvfb libx11 libxtst)
+        panels=(xorg-server-xvfb libx11 libxtst openbox)
     else
         echo 'Install Python 3.8+ and any missing app-panel libraries with your package manager.' >&2
         return 1

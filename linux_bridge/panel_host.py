@@ -24,6 +24,16 @@ FPS = 30
 FRAME_HEADER = struct.Struct("<I")
 X11_LIBRARY = "libX11.so.6"
 XTEST_LIBRARY = "libXtst.so.6"
+OPENBOX_CONFIG = """<openbox_config xmlns="http://openbox.org/3.4/rc">
+  <focus><focusNew>yes</focusNew></focus>
+  <desktops><number>1</number></desktops>
+  <applications>
+    <application class="*" type="normal">
+      <maximized>yes</maximized>
+    </application>
+  </applications>
+</openbox_config>
+"""
 
 
 def missing_dependencies():
@@ -32,6 +42,8 @@ def missing_dependencies():
     missing = []
     if not shutil.which("Xvfb"):
         missing.append("Xvfb")
+    if not shutil.which("openbox"):
+        missing.append("Openbox")
     for library in (X11_LIBRARY, XTEST_LIBRARY):
         try:
             C.CDLL(library)
@@ -227,8 +239,7 @@ class Panel:
             if not self.connection:
                 raise RuntimeError("Could not open the private X11 display.")
             self.root = x11.root(self.connection)
-            if shutil.which("openbox"):
-                self.wm = self.spawn(["openbox"], "wm.log")
+            self.wm = self.start_window_manager()
             if Path(args[0]).name == "env":
                 end = 1
                 while end < len(args) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", args[end]):
@@ -240,7 +251,13 @@ class Panel:
                     args = args[end:]
             program = Path(args[0]).name
             snap_firefox = firefox_snap(args)
+            if snap_firefox and program != "snap" and shutil.which("snap"):
+                args = ["snap", "run", "firefox", *args[1:]]
+                program = "snap"
             if snap_firefox:
+                # The Snap launcher can rediscover the desktop's Wayland socket
+                # and select it even after we remove WAYLAND_DISPLAY.
+                self.environment["DISABLE_WAYLAND"] = "1"
                 # Snap can read its common directory. Keep the per-panel cookie there so
                 # Firefox can authenticate without changing access to the X server.
                 common = Path.home() / "snap" / "firefox" / "common"
@@ -261,6 +278,8 @@ class Panel:
                     profile.mkdir()
                     index = 3 if program == "snap" else 1
                     args[index:index] = ["--profile", str(profile)]
+            elif program == "dolphin" and "--new-window" not in args[1:]:
+                args = [args[0], "--new-window", *args[1:]]
             elif program == "xterm":
                 args = xterm_defaults(args)
             self.app = self.spawn(args, "app.log")
@@ -272,6 +291,11 @@ class Panel:
             os.close(read_fd)
             if write_fd >= 0:
                 os.close(write_fd)
+
+    def start_window_manager(self):
+        config = self.directory / "openbox.xml"
+        config.write_text(OPENBOX_CONFIG, encoding="utf-8")
+        return self.spawn(["openbox", "--config-file", str(config)], "wm.log")
 
     def spawn(self, argv, log):
         with (self.directory / log).open("wb") as output:
@@ -444,8 +468,10 @@ def main(instance, parent):
             for index, panel in list(slots.items()):
                 failure = None
                 try:
-                    if panel.server.poll() is not None or panel.app.poll() is not None:
-                        log = panel.directory / ("xvfb.log" if panel.server.poll() is not None else "app.log")
+                    children = ((panel.server, "xvfb.log"), (panel.wm, "wm.log"), (panel.app, "app.log"))
+                    failed_log = next((name for child, name in children if child.poll() is not None), None)
+                    if failed_log is not None:
+                        log = panel.directory / failed_log
                         details = recent_log(log)
                         if details:
                             failure = display_status("Panel %d exited. %s", index + 1, details)

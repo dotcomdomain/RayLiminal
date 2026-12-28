@@ -178,7 +178,7 @@ func _update_setup_notice() -> void:
 	if copy_setup.visible:
 		setup_hint.text = "Run the setup command in a terminal, then check again."
 	else:
-		setup_hint.text = "Install Python 3, Xvfb, and the X11 and XTest runtime libraries, then check again."
+		setup_hint.text = "Install Python 3, Xvfb, Openbox, and the X11 and XTest runtime libraries, then check again."
 
 
 func _copy_setup_command() -> void:
