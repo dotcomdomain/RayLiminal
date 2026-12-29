@@ -25,6 +25,8 @@ var test_mode := false
 var window_sources: Array[Dictionary] = []
 var restore_ids: Array[int] = []
 var restoring_id := -1
+# A share that waits for an answer in the system dialog.
+var pending_share := -1
 var restore_deadline := 0
 var profile_dialog: ConfirmationDialog
 var zoomed_id := -1
@@ -244,6 +246,11 @@ func _window_title(id: int) -> String:
 
 
 func _launch_window(app: String, label: String) -> void:
+	var share: bool = app in [displays.DESKTOP_WINDOW, displays.DESKTOP_MONITOR]
+	_check_pending_share()
+	if share and pending_share >= 0:
+		# The dialog is on the desktop, where it is easy to miss. Another one would add a second window.
+		return
 	_restore_zoom()
 	_add_panel({"type": "app", "app": app, "label": label if app != displays.SCREEN else _screen_label()})
 	selected = panel_ids.size() - 1
@@ -252,9 +259,21 @@ func _launch_window(app: String, label: String) -> void:
 		restore_ids.append(panel_ids[selected])
 	else:
 		displays.launch_app_panel(panel_ids[selected], app)
+		if share:
+			pending_share = panel_ids[selected]
 	if not app.begins_with("rayliminal:"):
 		displays.remember_app(app)
 	save_timer.start()
+
+
+## A share that was cancelled in the dialog leaves no empty window behind.
+func _check_pending_share() -> void:
+	var index := panel_ids.find(pending_share)
+	if index < 0 or displays.is_live_panel(pending_share):
+		pending_share = -1
+	elif displays.has_launch_failed(pending_share):
+		pending_share = -1
+		_delete_panel(index)
 
 
 func _screen_label() -> String:
@@ -381,6 +400,7 @@ func _present_desktop() -> void:
 
 
 func _process(delta: float) -> void:
+	_check_pending_share()
 	_restore_next_app()
 	if _driver_tracking_enabled():
 		_poll_driver_pose()

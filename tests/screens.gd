@@ -6,6 +6,8 @@ const Workspace = preload("res://spatial/spatial_workspace.gd")
 
 class Displays extends "res://displays/linux_displays.gd":
 	var launched: Array = []
+	var stopped: Array = []
+	var failed: Array = []
 
 	func launch_app_panel(id: int, app: String) -> void:
 		launched.append([id, app])
@@ -13,8 +15,11 @@ class Displays extends "res://displays/linux_displays.gd":
 	func is_output_active() -> bool:
 		return true
 
-	func has_launch_failed(_id: int) -> bool:
-		return false
+	func has_launch_failed(id: int) -> bool:
+		return id in failed
+
+	func stop_app_panel(id: int) -> void:
+		stopped.append(id)
 
 	func remember_app(_app: String) -> void:
 		launched.append("remembered")
@@ -62,6 +67,22 @@ func run() -> void:
 	check("a free number is used again", main._window_title(main.panel_ids[1]) == "Screen 1")
 	main._launch_window(displays.DESKTOP_WINDOW, "Share desktop window")
 	check("shares stay", main._window_title(main.panel_ids[2]) == "Share desktop window")
+
+	# The system dialog is still open. Another request must not add a second window.
+	main._launch_window(displays.DESKTOP_MONITOR, "Share entire monitor")
+	check("one share at a time", main.panel_ids.size() == 3)
+	var waiting: int = main.panel_ids[2]
+	main._delete_panel(2)
+	check("closing ends the waiting share", displays.stopped.back() == waiting)
+	main._launch_window(displays.DESKTOP_MONITOR, "Share entire monitor")
+	check("a new share after that", main.panel_ids.size() == 3 and main.panel_ids[2] != waiting)
+	displays.failed.append(main.panel_ids[2])
+	main._check_pending_share()
+	check("a cancelled share leaves no window", main.panel_ids.size() == 2)
+	main._launch_window(displays.DESKTOP_WINDOW, "Share desktop window")
+	displays.captured[main.panel_ids[2]] = null
+	main._launch_window(displays.DESKTOP_WINDOW, "Share desktop window")
+	check("two shares with a picture", main.panel_ids.size() == 4)
 	while not main.panel_ids.is_empty():
 		main._delete_panel(0)
 
