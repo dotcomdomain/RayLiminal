@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md)
 
-RayLiminal is a 3DoF workspace for apps and images, built with Godot 4.5. It also runs without glasses. Without tracking the view stays still. It is a separate project from the RayNeoPlus browser workbench.
+RayLiminal is a 3DoF workspace for apps, built with Godot 4.5. It also runs without glasses. Without tracking the view stays still. It is a separate project from the RayNeoPlus browser workbench.
 
 <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/d48eb02f-23d7-43e8-bfa8-bea88d40b5a1" />
 
@@ -14,7 +14,7 @@ Import `project.godot` in Godot 4.5 and press F6 from the main scene or F5 from 
 godot --path .
 ```
 
-Choose a display and select **Present 3D scene**. Open an app from the workspace toolbar to create its window. Use **Window tools** to open images, save or load named workspaces, set spacing, or reset the layout. The main window handles display selection, tracking, and language.
+Choose a display and select **Present 3D scene**. Open an app from the workspace toolbar to create its window. Use **Window tools** to save or load named workspaces, set spacing, or reset the layout. The main window handles display selection, tracking, and language.
 
 ## Android external display
 
@@ -104,7 +104,7 @@ for test in tests/*.gd; do godot --headless --path . --script "$test"; done
 python3 -m unittest discover -s tests
 ```
 
-Run without `--headless` on a graphical desktop or under Xvfb to also check that the rendered preview contains a panel. The smoke check covers panel selection from head poses, a still view without tracking, recentering, local image loading, restoring the demo texture, and editing and reloading a transformed panel.
+Run without `--headless` on a graphical desktop or under Xvfb to also check that the rendered preview contains a panel. The smoke check covers panel selection from head poses, a still view without tracking, recentering, showing a picture, restoring the demo texture, and editing and reloading a transformed panel.
 
 ## Build the test packages
 

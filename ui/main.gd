@@ -31,7 +31,6 @@ var zoomed_id := -1
 var zoomed_layout := PackedFloat32Array()
 var zoomed_visibility: Array[bool] = []
 var language := OptionButton.new()
-var image_picker: FileDialog
 var status := Label.new()
 var source_names: Array[String] = []
 var desktop_output: SpatialOutput
@@ -42,7 +41,6 @@ var vr_status := Label.new()
 var angles := Vector2.ZERO
 var displays: DisplayPanels
 var spacing := 47.0
-var image_panel_id := -1
 var save_timer := Timer.new()
 var driver_toggle: CheckButton
 var driver_pose: RayNeoUsbPose
@@ -269,7 +267,6 @@ func _workspace_action(action: String, index: int) -> void:
 		"delete": _delete_panel(index)
 		"edit": save_timer.start()
 		"recenter": _recenter()
-		"image": _open_image()
 		"switch_window":
 			if index >= 0 and index < panel_ids.size():
 				displays.switch_window(panel_ids[index], str(window_sources[index].get("app", "")))
@@ -459,8 +456,7 @@ func _input(event: InputEvent) -> void:
 	if is_instance_valid(vr) and vr.active and is_instance_valid(vr.controls):
 		var hovered := get_viewport().gui_get_hovered_control()
 		if (hovered is BaseButton or hovered is LineEdit
-				or (is_instance_valid(profile_dialog) and profile_dialog.visible)
-				or (is_instance_valid(image_picker) and image_picker.visible)):
+				or (is_instance_valid(profile_dialog) and profile_dialog.visible)):
 			if event is InputEventMouseButton and not event.pressed:
 				vr.controls.cancel_input()
 			return
@@ -552,52 +548,10 @@ func _reset_layout() -> void:
 	_save_layout()
 
 
-func _open_image() -> void:
-	image_panel_id = -1
-	if is_instance_valid(image_picker):
-		image_picker.queue_free()
-	image_picker = FileDialog.new()
-	image_picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
-	image_picker.access = FileDialog.ACCESS_FILESYSTEM
-	image_picker.filters = PackedStringArray(["*.png, *.jpg, *.jpeg, *.webp; " + tr("Images")])
-	image_picker.use_native_dialog = OS.get_name() == "Android"
-	image_picker.file_selected.connect(_load_image)
-	_dialog_host().add_child(image_picker)
-	image_picker.popup_centered_ratio(0.85)
-
-
 func _dialog_host() -> Node:
 	# A dialog inside a hidden window never appears, for example in VR without a second display.
 	var output: Window = desktop_output if desktop_output != null else displays.workspace_window()
 	return output if is_instance_valid(output) and output.visible else self
-
-
-func _load_image(path: String) -> void:
-	var image := Image.load_from_file(path)
-	if image == null or image.is_empty():
-		status.text = tr("This image could not be opened.")
-		return
-	var index := panel_ids.find(image_panel_id) if test_mode else -1
-	if index < 0:
-		_restore_zoom()
-		_add_panel({"type": "image", "path": path, "label": path.get_file()})
-		index = panel_ids.size() - 1
-		selected = index
-		save_timer.start()
-	_set_image_texture(index, image)
-
-
-func _set_image_texture(index: int, image: Image) -> void:
-	var size := Vector2(image.get_size())
-	var fit := minf(sqrt(1920.0 * 1080.0 / (size.x * size.y)), 8192.0 / maxf(size.x, size.y))
-	image.resize(maxi(1, roundi(size.x * fit)), maxi(1, roundi(size.y * fit)), Image.INTERPOLATE_LANCZOS)
-	image.convert(Image.FORMAT_RGBA8)
-	var frame := Image.create_empty(image.get_width(), image.get_height(), false, Image.FORMAT_RGBA8)
-	frame.fill(Color.BLACK)
-	frame.blend_rect(image, Rect2i(Vector2i.ZERO, image.get_size()), Vector2i.ZERO)
-	workspace.set_panel_texture(index, ImageTexture.create_from_image(frame))
-	source_names[index] = "Local image"
-	_update_status()
 
 
 func _show_platform_frame(id: int, texture: Texture2D) -> void:
@@ -658,19 +612,13 @@ func _load_layout() -> void:
 			if source.get("type") == "app" and source.get("app") is String:
 				_add_panel(source)
 				restore_ids.append(panel_ids[-1])
-			elif source.get("type") == "image" and source.get("path") is String:
-				var image := Image.load_from_file(source["path"])
-				if image == null or image.is_empty():
-					continue
-				_add_panel(source)
-				_set_image_texture(panel_ids.size() - 1, image)
 			else:
 				continue
 			saved_indexes.append(index)
 		selected = 0 if not panel_ids.is_empty() else -1
 	var slots: Variant = config.get_value("workspace", "layout_slots", [])
 	if slots is Array:
-		# Skipped windows, such as a missing image, must not move the remaining ones.
+		# Skipped windows, such as images from older versions, must not move the remaining ones.
 		var unique := {}
 		for index in saved_indexes:
 			if index < slots.size() and slots[index] is int and slots[index] >= 0:
@@ -868,14 +816,10 @@ func _smoke_test() -> void:
 	_recenter()
 	var test_image := Image.create_empty(32, 64, false, Image.FORMAT_RGBA8)
 	test_image.fill(Color.DARK_CYAN)
-	var test_path := "user://smoke-image-%d.png" % Time.get_ticks_usec()
-	var saved := test_image.save_png(test_path) == OK
-	image_panel_id = _panel_id(selected)
-	_load_image(test_path)
-	var loaded: bool = source_names[0] == "Local image" and workspace.materials[0].albedo_texture is ImageTexture
+	_show_platform_frame(panel_ids[0], ImageTexture.create_from_image(test_image))
+	var shown: bool = source_names[0] == "Live display" and workspace.materials[0].albedo_texture is ImageTexture
 	_restore_demo()
 	var restored := workspace.materials[0].albedo_texture == demo_textures[0]
-	DirAccess.remove_absolute(ProjectSettings.globalize_path(test_path))
 	var edited := _test_layout(center)
 	var recovered := _test_layout_recovery()
 	var still := _test_view_stays_still()
@@ -891,9 +835,9 @@ func _smoke_test() -> void:
 		var pixel := frame.get_pixel(frame.get_width() / 2, frame.get_height() / 2)
 		var corner := frame.get_pixel(0, 0)
 		rendered = Vector3(pixel.r, pixel.g, pixel.b).distance_to(Vector3(corner.r, corner.g, corner.b)) > 0.04
-	var passed: bool = starts_empty and straight and left and reset and reversed_pan and saved and loaded and restored and edited and recovered and still and deleted_cleanly and rendered
+	var passed: bool = starts_empty and straight and left and reset and reversed_pan and shown and restored and edited and recovered and still and deleted_cleanly and rendered
 	await get_tree().process_frame
-	print("RayLiminal smoke test: ", "passed" if passed else [straight, left, reset, reversed_pan, saved, loaded, restored, edited, recovered, still, deleted_cleanly, rendered])
+	print("RayLiminal smoke test: ", "passed" if passed else [straight, left, reset, reversed_pan, shown, restored, edited, recovered, still, deleted_cleanly, rendered])
 	get_tree().quit(0 if passed else 1)
 
 

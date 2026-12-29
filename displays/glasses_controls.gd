@@ -441,7 +441,6 @@ func fire_action(index: int) -> void:
 			first_app = 0
 			highlighted = 0
 			entries = [
-				{"id": "image", "label": tr("Open image")},
 				{"id": "maximize", "label": tr("Maximize or restore")},
 				{"id": "profiles", "label": tr("Workspaces")},
 				{"id": "spacing", "label": tr("Increase window spacing"), "value": 1},
