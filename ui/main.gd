@@ -660,13 +660,14 @@ func _load_layout() -> void:
 			saved_indexes.append(index)
 		selected = 0 if not panel_ids.is_empty() else -1
 	var slots: Variant = config.get_value("workspace", "layout_slots", [])
-	if slots is Array and slots.size() == workspace.panels.size():
+	if slots is Array:
+		# Skipped windows, such as a missing image, must not move the remaining ones.
 		var unique := {}
-		for slot in slots:
-			if slot is int and slot >= 0:
-				unique[slot] = true
-		if unique.size() == slots.size():
-			workspace.layout_slots.assign(slots)
+		for index in saved_indexes:
+			if index < slots.size() and slots[index] is int and slots[index] >= 0:
+				unique[slots[index]] = true
+		if unique.size() == workspace.panels.size():
+			workspace.layout_slots.assign(unique.keys())
 	workspace.set_spacing(spacing)
 	for index in range(saved_indexes.size()):
 		var values: Variant = config.get_value("panels", str(saved_indexes[index]), PackedFloat32Array())
