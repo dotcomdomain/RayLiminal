@@ -456,7 +456,7 @@ def capture(portal, gst, directory, width, height, app_path=None, fps=60, frame_
                 requested = json.loads(request.read_text())
                 request.unlink()
                 try:
-                    place_app(workspace, requested["path"], output, requested["choose"])
+                    place_app(workspace, requested["path"], output)
                     message = "App ready. Its window is on the desktop monitor."
                 except (RuntimeError, portal.glib.Error) as error:
                     message = str(error)
@@ -494,6 +494,8 @@ def capture(portal, gst, directory, width, height, app_path=None, fps=60, frame_
                 frame.write(buffer.extract_dup(0, buffer.get_size()))
             pending.replace(frame_path)
     finally:
+        if workspace:
+            workspace.give_back()
         if monitor:
             monitor.stop()
         if pipeline:
@@ -501,7 +503,7 @@ def capture(portal, gst, directory, width, height, app_path=None, fps=60, frame_
         os.close(fd)
 
 
-def place_app(workspace, desktop_file, output, choose=False):
+def place_app(workspace, desktop_file, output):
     try:
         from gi.repository import GioUnix
         app_info = GioUnix.DesktopAppInfo
@@ -510,7 +512,7 @@ def place_app(workspace, desktop_file, output, choose=False):
     application = app_info.new_from_filename(desktop_file)
     if application is None:
         raise RuntimeError("The selected app is no longer installed.")
-    workspace.place(application, output, choose)
+    workspace.place(application, output)
 
 
 def register_release_shortcut(portal, directory):
