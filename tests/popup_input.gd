@@ -176,7 +176,7 @@ func run() -> void:
 
 	await process_frame
 	var bar: Dictionary = controls.title_bars[0]
-	var names := {"close": "Release app", "maximize": "Maximize or restore", "follow": "Follow my head",
+	var names := {"close": "Remove screen", "maximize": "Maximize or restore", "follow": "Follow my head",
 		"turn": "Turn to portrait", "resize": "Drag to resize"}
 	for part: String in names:
 		controls.set_cursor((bar[part] as Rect2).get_center())

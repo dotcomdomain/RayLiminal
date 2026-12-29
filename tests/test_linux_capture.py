@@ -1,4 +1,4 @@
-"""Offline coverage of panel pacing, the saved KDE permission and window choice."""
+"""Offline coverage of panel pacing, the saved KDE permission and virtual monitors."""
 
 import ctypes
 import json
@@ -306,7 +306,7 @@ class MonitorShapeTests(unittest.TestCase):
         monitor.turning = 1
         monitor.check_turn()
         monitor.check_turn()
-        self.assertEqual((messages, monitor.chosen), (["right", "none", "This window could not be turned."], (1280, 720)))
+        self.assertEqual((messages, monitor.chosen), (["right", "none", "This screen could not be turned."], (1280, 720)))
 
     def test_only_our_own_monitor_is_turned(self):
         listing = ("\x1b[01;32mOutput: \x1b[0;0m1 DP-1 aaaa-1\n\tRotation: 2\n"
@@ -385,106 +385,15 @@ class InputSwitchTests(unittest.TestCase):
             workspace.start.assert_called_once()
 
 
-class FakeWorkspace(kwin_workspace.Workspace):
-    def __init__(self, windows, answer=None):
-        self.windows = windows
-        self.answer = answer
-        self.taken = None
-        self.returned = []
-        self.glib = FakeGLib
-        self.portal = types.SimpleNamespace(cancelled=False, closed=False)
-        self.moved = None
-        self.asked = False
-
-    def snapshot(self):
-        return {"outputs": [], "active": "", "windows": list(self.windows)}
-
-    def run(self, _script, target=None, on_event=None):
-        if _script == kwin_workspace.GIVE_BACK:
-            self.returned.append(target["id"])
-            return True
-        self.moved = target["id"]
-        return {"id": target["id"], "output": "DP-1"}
-
-    def ask(self, entries, _heading):
-        self.asked = True
-        self.offered = [entry["id"] for entry in entries]
-        return self.answer
-
-
-class FakeApplication:
-    def __init__(self, workspace):
-        self.workspace = workspace
-        self.launched = False
-        self.single = False
-
-    def get_filename(self):
-        return "/usr/share/applications/org.kde.kate.desktop"
-
-    def get_startup_wm_class(self):
-        return None
-
-    def get_executable(self):
-        return "kate"
-
-    def get_boolean(self, _key):
-        return self.single
-
-    def list_actions(self):
-        return []
-
-    def launch(self, _files, _context):
-        self.launched = True
-        self.workspace.windows.append(window("new"))
-        return True
-
-
-def window(identifier, output="DP-1"):
-    return {"id": identifier, "desktop": "org.kde.kate", "appClass": "kate", "title": identifier, "output": output}
-
-
-@patch.object(kwin_workspace.time, "sleep", lambda _seconds: None)
-class PlacementTests(unittest.TestCase):
-    def place(self, windows, answer=None, single=False):
-        workspace = FakeWorkspace(windows, answer)
-        application = FakeApplication(workspace)
-        application.single = single
-        workspace.place(application, "Virtual-virtual-xdp-kde--1")
-        return workspace, application
-
-    def test_an_open_window_is_never_taken_without_asking(self):
-        workspace, application = self.place([window("older"), window("recent")], "older")
-        self.assertEqual(workspace.offered, ["recent", "older", "new"])
-        self.assertEqual((workspace.moved, application.launched), ("older", False))
-        with self.assertRaises(RuntimeError):
-            self.place([window("recent")], None)
-
-    def test_a_new_window_leaves_the_open_one_alone(self):
-        workspace, application = self.place([window("open")], "new")
-        self.assertEqual((workspace.moved, application.launched, workspace.taken), ("new", True, None))
-
-    def test_open_starts_an_app_that_is_not_running(self):
-        workspace, application = self.place([])
-        self.assertEqual((workspace.moved, workspace.asked, application.launched), ("new", False, True))
-
-    def test_window_in_another_panel_stays_there(self):
-        workspace, application = self.place([window("taken", "Virtual-virtual-xdp-kde-")])
-        self.assertEqual((workspace.moved, application.launched), ("new", True))
-
-    def test_an_app_with_one_window_offers_no_new_one(self):
-        workspace, _ = self.place([window("only")], "only", single=True)
-        self.assertEqual(workspace.offered, ["only"])
-        with self.assertRaisesRegex(RuntimeError, "only have one window"):
-            self.place([window("taken", "Virtual-virtual-xdp-kde-")], single=True)
-
-    def test_a_chosen_window_goes_back_once(self):
-        workspace, application = self.place([window("first"), window("second")], "first")
-        workspace.answer = "second"
-        workspace.place(application, "Virtual-virtual-xdp-kde--1")
-        self.assertEqual(workspace.returned, ["first"])
-        workspace.give_back()
-        workspace.give_back()
-        self.assertEqual(workspace.returned, ["first", "second"])
+class OutputTests(unittest.TestCase):
+    def test_finds_the_monitor_that_was_added(self):
+        workspace = kwin_workspace.Workspace.__new__(kwin_workspace.Workspace)
+        workspace.portal = types.SimpleNamespace(cancelled=False, closed=False)
+        old = ["eDP-1", "Virtual-virtual-xdp-kde-"]
+        answers = [old, [*old, "DP-1"], [*old, "DP-1", "Virtual-virtual-xdp-kde--1"]]
+        workspace.outputs = lambda: answers.pop(0)
+        with patch.object(kwin_workspace.time, "sleep", lambda _seconds: None):
+            self.assertEqual(workspace.new_output(old), "Virtual-virtual-xdp-kde--1")
 
 
 class IconTests(unittest.TestCase):

@@ -9,6 +9,9 @@ signal output_started
 const CAPTURE_SIZES := [Vector2i(960, 540), Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(2560, 1440)]
 const CAPTURE_RATES := [20, 30, 60, 120]
 const DEFAULT_RATE := 60
+const DESKTOP_WINDOW := "rayliminal:desktop-window"
+const DESKTOP_MONITOR := "rayliminal:desktop-monitor"
+const SCREEN := "rayliminal:screen"
 var capture_size := Vector2i(1920, 1080)
 var capture_rate := DEFAULT_RATE
 var vr_input := false
@@ -91,6 +94,21 @@ func app_entries() -> Array:
 	return []
 
 
+## Screens are empty. The apps on them come from the desktop's own launcher.
+func adds_screens() -> bool:
+	return false
+
+
+## Entries for Window tools that open something, with the same keys as app entries.
+func share_entries() -> Array:
+	return []
+
+
+## What to open for a window of a saved workspace.
+func saved_app(app: String) -> String:
+	return app
+
+
 ## The apps opened last, newest first.
 func recent_apps() -> Array:
 	var history := ConfigFile.new()
@@ -152,14 +170,6 @@ func output_status() -> String:
 
 func pending_window_choice() -> Dictionary:
 	return {}
-
-
-func can_switch_window(_id: int) -> bool:
-	return false
-
-
-func switch_window(_id: int, _app: String) -> void:
-	pass
 
 
 ## Turning a window changes the size of its display, so the app lays itself out again.

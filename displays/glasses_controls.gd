@@ -26,8 +26,6 @@ var first_app := 0
 var highlighted := 0
 var search := ""
 var apps: Array = []
-var shares: Array = []
-var share_buttons: Array[Rect2] = []
 var icons: Dictionary[String, Texture2D] = {}
 var buttons: Array[Rect2] = []
 var title_bars: Array[Dictionary] = []
@@ -227,10 +225,6 @@ func click(button: int, pressed: bool) -> void:
 				if app_rows[i].has_point(cursor):
 					activate(first_app + i)
 					return
-			for i in range(share_buttons.size()):
-				if share_buttons[i].has_point(cursor):
-					_open_app(shares[i])
-					return
 		queue_redraw()
 		return
 	if button == MOUSE_BUTTON_LEFT:
@@ -339,7 +333,7 @@ func activate(index := -1) -> void:
 	var id: String = entry["id"]
 	if not window_choice.is_empty():
 		_select_window(id)
-	elif not showing_tools:
+	elif not showing_tools or entry.get("share", false):
 		_open_app(entry)
 	else:
 		close_menu()
@@ -442,7 +436,9 @@ func fire_action(index: int) -> void:
 			cancel_drag()
 			var opening := not is_launching()
 			close_menu()
-			if opening:
+			if adapter.adds_screens():
+				_open_app({"id": adapter.SCREEN, "label": ""})
+			elif opening:
 				_open_launcher()
 		3:
 			cancel_drag()
@@ -468,21 +464,18 @@ func fire_action(index: int) -> void:
 				{"id": "spacing", "label": tr("Decrease window spacing"), "value": -1},
 				{"id": "reset", "label": tr("Reset layout")},
 			]
+			entries.append_array(adapter.share_entries())
 			if selected >= 0:
 				entries.push_front({"id": "follow", "label": _follow_label(selected)})
 			if adapter.can_turn_window(id):
 				entries.push_front({"id": "turn", "label": _turn_label(selected)})
-			if adapter.can_switch_window(id):
-				entries.push_front({"id": "switch_window", "label": tr("Choose another window")})
 			if vr_controls:
 				entries.push_front({"id": "keyboard", "label": tr("Keyboard")})
 	queue_redraw()
 
 
 func _open_launcher() -> void:
-	var all: Array = adapter.app_entries()
-	shares = all.filter(func(entry: Dictionary) -> bool: return entry.get("share", false))
-	apps = all.filter(func(entry: Dictionary) -> bool: return not entry.get("share", false))
+	apps = adapter.app_entries()
 	show_apps = true
 	keyboard_visible = keyboard_visible or vr_controls
 	set_search("")
@@ -532,9 +525,8 @@ func _button_at() -> int:
 
 func _rows() -> int:
 	if is_launching():
-		var other := SEARCH_ROW + (0.0 if shares.is_empty() else APP_ROW) + 20
-		return clampi(int((_menu_bottom() - other) / APP_ROW), 1, 7)
-	return clampi(int((_menu_bottom() - 32) / 36), 1, 7)
+		return clampi(int((_menu_bottom() - SEARCH_ROW - 20) / APP_ROW), 1, 7)
+	return clampi(int((_menu_bottom() - 32) / 36), 1, 12)
 
 
 func _menu_bottom() -> float:
@@ -548,7 +540,6 @@ func _key_size() -> float:
 func _draw() -> void:
 	buttons.clear()
 	app_rows.clear()
-	share_buttons.clear()
 	title_bars.clear()
 	keyboard_keys.clear()
 	if size.x < 1 or size.y < 1:
@@ -567,7 +558,7 @@ func _draw() -> void:
 		var chosen := i == (1 if arranging else 0) or (show_apps and i == (6 if showing_tools else 2))
 		var hover := rect.has_point(cursor) and started
 		draw_rect(rect, MINT if chosen else (INK.lightened(0.25) if hover else INK))
-		var label: String = tr(_close_label() if i == 3 else BUTTONS[i])
+		var label: String = tr(_close_label() if i == 3 else "Add screen" if i == 2 and adapter.adds_screens() else BUTTONS[i])
 		draw_string(font, rect.position + Vector2(0, 24), label, HORIZONTAL_ALIGNMENT_CENTER,
 			cell, clampi(int(cell / 6.0), 10, 16), INK if chosen else TEXT)
 	if is_launching():
@@ -613,17 +604,7 @@ func _draw_launcher(font: Font) -> void:
 	var count := mini(_rows(), entries.size() - first_app)
 	var width := minf(size.x - 20, 640)
 	var left := (size.x - width) / 2.0
-	var bottom := _menu_bottom()
-	if not shares.is_empty():
-		bottom -= APP_ROW
-		var cell := (width - 8 * (shares.size() - 1)) / shares.size()
-		for i in range(shares.size()):
-			var button := Rect2(left + i * (cell + 8), bottom + 8, cell, APP_ROW - 8)
-			share_buttons.append(button)
-			draw_rect(button, INK.lightened(0.25) if button.has_point(cursor) else INK)
-			draw_string(font, button.position + Vector2(8, 26), shares[i]["label"],
-				HORIZONTAL_ALIGNMENT_CENTER, cell - 16, 16, QUIET)
-	var top := bottom - maxi(1, count) * APP_ROW
+	var top := _menu_bottom() - maxi(1, count) * APP_ROW
 	var field := Rect2(left, top - SEARCH_ROW, width, SEARCH_ROW)
 	draw_rect(field, INK)
 	draw_line(field.position + Vector2(0, SEARCH_ROW - 1), field.end - Vector2(0, 1), MINT, 2)

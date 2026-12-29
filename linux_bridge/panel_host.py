@@ -31,6 +31,7 @@ X11_LIBRARY = "libX11.so.6"
 XTEST_LIBRARY = "libXtst.so.6"
 DESKTOP_WINDOW_ID = "rayliminal:desktop-window"
 DESKTOP_MONITOR_ID = "rayliminal:desktop-monitor"
+SCREEN_ID = "rayliminal:screen"
 OPENBOX_CONFIG = """<openbox_config xmlns="http://openbox.org/3.4/rc">
   <focus><focusNew>yes</focusNew></focus>
   <desktops><number>1</number></desktops>
@@ -153,7 +154,6 @@ class DesktopApp(NamedTuple):
     name: str
     argv: list
     desktop_profile: bool = False
-    desktop_file: str = ""
     icon: str = ""
 
 
@@ -228,7 +228,7 @@ def desktop_apps():
                         argv.append(expanded)
                 if argv and shutil.which(argv[0]):
                     entries[app_id] = DesktopApp(
-                        name, argv, desktop_file=str(path), icon=find_icon(app.get("Icon", ""), icon_roots))
+                        name, argv, icon=find_icon(app.get("Icon", ""), icon_roots))
                     _, command = split_desktop_command(argv)
                     if ((Path(command[0]).name in ("firefox", "firefox-esr") or firefox_snap(command))
                             and not uses_explicit_firefox_profile(command)):
@@ -522,11 +522,10 @@ class Panel:
 
 
 class DesktopCapture:
-    def __init__(self, directory, desktop_file="", size=DEFAULT_SIZE, fps=60, monitor=False,
-                 frame_path=None):
+    def __init__(self, directory, size=DEFAULT_SIZE, fps=60, monitor=False, managed=False, frame_path=None):
         self.directory = directory
         self.frame_path = frame_path or directory / "frame.rgba"
-        self.managed = bool(desktop_file)
+        self.managed = managed
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         helper = Path(__file__).with_name("desktop_window.py")
         command = [sys.executable, str(helper), str(directory), str(size[0]), str(size[1]), "--fps", str(fps),
@@ -536,7 +535,7 @@ class DesktopCapture:
         if self.managed:
             # Next to the instance directories, so the permission outlives this run.
             permission = directory.parent.parent / "kde-permission.json"
-            command.extend(("--interactive", "--app", desktop_file, "--permission", str(permission)))
+            command.extend(("--interactive", "--permission", str(permission)))
         with (directory / "capture.log").open("wb") as log:
             self.process = subprocess.Popen(
                 command,
@@ -548,7 +547,7 @@ class DesktopCapture:
         if self.process.poll() is None:
             self.process.terminate()
             try:
-                # Returning a window to its old place and turning its monitor back take a moment.
+                # Turning the monitor back takes a moment.
                 self.process.wait(timeout=4)
             except subprocess.TimeoutExpired:
                 self.process.kill()
@@ -612,9 +611,9 @@ def main(instance, parent):
                         slot.close()
                         del slots[index]
                         slot.frame_path.unlink(missing_ok=True)
-                last_status = display_status("Pointer released. Desktop apps are still open.")
+                last_status = display_status("Screens removed. Your apps are still open.")
             if pointer_move.exists():
-                # Only the session of an open app window may move the pointer.
+                # Only the session of an open screen may move the pointer.
                 slot = next((slot for slot in slots.values()
                              if isinstance(slot, DesktopCapture) and slot.managed and slot.ready), None)
                 if slot:
@@ -628,7 +627,7 @@ def main(instance, parent):
                     index, action = request["index"], request["action"]
                     if not isinstance(index, int) or index < 0:
                         continue
-                    if action in {"launch", "open_on_desktop"}:
+                    if action == "launch":
                         size = tuple(request.get("size", DEFAULT_SIZE))
                         fps = request.get("fps", 60)
                         if size not in CAPTURE_SIZES or fps not in CAPTURE_RATES:
@@ -648,6 +647,14 @@ def main(instance, parent):
                                                          frame_path=frame_path)
                             last_status = display_status("Choose a source in the system sharing dialog.")
                             continue
+                        if request["app_id"] == SCREEN_ID:
+                            if any(isinstance(other, DesktopCapture) and other.managed and not other.ready
+                                   for other in slots.values()):
+                                raise ValueError("Wait until the last screen is ready.")
+                            start_shortcuts()
+                            slots[index] = DesktopCapture(directory, size, fps, managed=True, frame_path=frame_path)
+                            last_status = display_status("Adding a screen.")
+                            continue
                         if not shutil.which("Xvfb"):
                             raise RuntimeError("Xvfb is required for app panels. On Debian or Ubuntu, run: sudo apt install xvfb")
                         app = desktop_apps().get(request["app_id"])
@@ -665,29 +672,6 @@ def main(instance, parent):
                         slots[index] = Panel(x11, directory, args, desktop_profile=app.desktop_profile, size=size, fps=fps,
                                              frame_path=frame_path)
                         last_status = display_status("Panel %d running on %s.", index + 1, slots[index].display)
-                    elif action == "open_on_desktop":
-                        app = desktop_apps().get(request["app_id"])
-                        if app is None or not app.desktop_file:
-                            last_status = display_status("The selected app is no longer available.")
-                            continue
-                        slot = slots.get(index)
-                        if isinstance(slot, DesktopCapture) and slot.managed and slot.ready:
-                            atomic_write(slot.directory / "app.json", json.dumps(
-                                {"path": app.desktop_file}).encode())
-                            (slot.directory / "app-status.json").unlink(missing_ok=True)
-                            last_status = display_status("Opening %s on the desktop monitor.", app.name)
-                            continue
-                        if slot is not None:
-                            raise ValueError("This panel is already in use. Stop it before opening a desktop app.")
-                        if any(isinstance(other, DesktopCapture) and other.managed and not other.ready
-                               for other in slots.values()):
-                            raise ValueError("Finish setting up the current desktop monitor first.")
-                        directory = instance / f"panel-{index}"
-                        if directory.exists():
-                            shutil.rmtree(directory)
-                        start_shortcuts()
-                        slots[index] = DesktopCapture(directory, app.desktop_file, size, fps, frame_path=frame_path)
-                        last_status = display_status("Opening %s on the desktop monitor.", app.name)
                     elif action == "stop" and index in slots:
                         slot = slots.pop(index)
                         slot.close()
@@ -720,7 +704,7 @@ def main(instance, parent):
                     last_status = display_status(str(error))
                 finally:
                     path.unlink(missing_ok=True)
-                    if isinstance(index, int) and action in {"launch", "open_on_desktop"}:
+                    if isinstance(index, int) and action == "launch":
                         (failed.discard if index in slots else failed.add)(index)
             for index, panel in list(slots.items()):
                 failure = None
@@ -732,7 +716,7 @@ def main(instance, parent):
                         elif not panel.ready and panel.frame_path.exists():
                             panel.ready = not panel.managed or (panel.directory / "managed-ready").exists()
                             if panel.managed and panel.ready:
-                                last_status = display_status("App ready. Move the mouse onto the panel to use it.")
+                                last_status = display_status("Screen ready. Move the mouse onto it and open apps with the KDE launcher.")
                             elif not panel.managed:
                                 last_status = display_status("Sharing a live desktop window. Use your desktop to interact with it.")
                         app_status = panel.directory / "app-status.json"

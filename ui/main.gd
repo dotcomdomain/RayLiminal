@@ -245,12 +245,24 @@ func _window_title(id: int) -> String:
 
 func _launch_window(app: String, label: String) -> void:
 	_restore_zoom()
-	_add_panel({"type": "app", "app": app, "label": label})
+	_add_panel({"type": "app", "app": app, "label": label if app != displays.SCREEN else _screen_label()})
 	selected = panel_ids.size() - 1
-	displays.launch_app_panel(panel_ids[selected], app)
-	if app not in [LinuxDisplays.DESKTOP_WINDOW, LinuxDisplays.DESKTOP_MONITOR]:
+	if app == displays.SCREEN:
+		# Screens open one after the other.
+		restore_ids.append(panel_ids[selected])
+	else:
+		displays.launch_app_panel(panel_ids[selected], app)
+	if not app.begins_with("rayliminal:"):
 		displays.remember_app(app)
 	save_timer.start()
+
+
+func _screen_label() -> String:
+	var used := window_sources.map(func(source: Dictionary) -> String: return str(source.get("label", "")))
+	var number := 1
+	while tr("Screen %d") % number in used:
+		number += 1
+	return tr("Screen %d") % number
 
 
 func _panel_id(index: int) -> int:
@@ -267,9 +279,6 @@ func _workspace_action(action: String, index: int) -> void:
 		"delete": _delete_panel(index)
 		"edit": save_timer.start()
 		"recenter": _recenter()
-		"switch_window":
-			if index >= 0 and index < panel_ids.size():
-				displays.switch_window(panel_ids[index], str(window_sources[index].get("app", "")))
 		"maximize": _toggle_zoom(index)
 		"follow": _toggle_follow(index)
 		"turn": _turn_window(index)
@@ -610,6 +619,10 @@ func _load_layout() -> void:
 			if not source is Dictionary:
 				continue
 			if source.get("type") == "app" and source.get("app") is String:
+				var app: String = displays.saved_app(source["app"])
+				if app != source["app"]:
+					source["app"] = app
+					source["label"] = _screen_label()
 				_add_panel(source)
 				restore_ids.append(panel_ids[-1])
 			else:

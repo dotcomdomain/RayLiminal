@@ -9,7 +9,7 @@ class FakeDisplays extends DisplayPanels:
 	var question := {}
 	var answers: Array = []
 	var news := ""
-	var switchable := false
+	var screens := false
 
 	func pending_window_choice() -> Dictionary:
 		return question
@@ -21,8 +21,8 @@ class FakeDisplays extends DisplayPanels:
 	func output_status() -> String:
 		return news
 
-	func can_switch_window(_id: int) -> bool:
-		return switchable
+	func adds_screens() -> bool:
+		return screens
 
 
 func _initialize() -> void:
@@ -54,13 +54,15 @@ func run() -> void:
 	await process_frame
 	var readable := toolbar.message == "The app closed."
 
-	toolbar.fire_action(6)
-	var hidden := toolbar.entries.all(func(entry: Dictionary) -> bool: return entry["id"] != "switch_window")
-	toolbar.fire_action(6)
-	displays.switchable = true
-	toolbar.fire_action(6)
-	var offered: bool = toolbar.entries[0]["id"] == "switch_window"
+	var opened: Array = []
+	displays.open_app_requested.connect(func(id: String, _label: String) -> void: opened.append(id))
+	toolbar.fire_action(2)
+	var launcher: bool = toolbar.show_apps and opened.is_empty()
+	displays.screens = true
+	toolbar.fire_action(2)
+	toolbar.fire_action(2)
+	var added := not toolbar.show_apps and opened == [displays.SCREEN, displays.SCREEN]
 
-	var passed := asked and answered and readable and hidden and offered
-	print("Glasses toolbar questions and messages: ", "passed" if passed else [asked, answered, readable, hidden, offered])
+	var passed := asked and answered and readable and launcher and added
+	print("Glasses toolbar questions and messages: ", "passed" if passed else [asked, answered, readable, launcher, added])
 	quit(0 if passed else 1)

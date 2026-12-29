@@ -12,10 +12,8 @@ const TRACKING_RULE := "res://linux_bridge/70-rayliminal.rules"
 const POINTER_SETUP := "--kwin-pointer"
 const TRACKING_SETUP := "--tracking"
 const TRACKING_READY := "Glasses tracking is allowed. Unplug the glasses and reconnect them."
-const DESKTOP_WINDOW := "rayliminal:desktop-window"
-const DESKTOP_MONITOR := "rayliminal:desktop-monitor"
-const POINTER_INSTALL := "Clicks cannot reach this app yet. In the main window, open Displays and choose Install KDE spatial pointer."
-const POINTER_ENABLE := "Clicks cannot reach this app: the KDE effect RayLiminal Spatial Pointer is not active. Turn it on in System Settings → Desktop Effects. If it is not listed there, this build does not include it."
+const POINTER_INSTALL := "Clicks cannot reach this screen yet. In the main window, open Displays and choose Install KDE spatial pointer."
+const POINTER_ENABLE := "Clicks cannot reach this screen: the KDE effect RayLiminal Spatial Pointer is not active. Turn it on in System Settings → Desktop Effects. If it is not listed there, this build does not include it."
 const SWITCH_HINT := "%s switches keyboard and mouse between the glasses and the desktop."
 const INPUT_AWAY := "Keyboard and mouse are on the desktop. Press %s or click here to come back."
 const FRAME_HEADER := 12
@@ -138,7 +136,8 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 	setup_notice.hide()
 	contents.add_child(setup_notice)
 	set_process(false)
-	_refresh_apps()
+	if not adds_screens():
+		_refresh_apps()
 
 
 func open_menu() -> void:
@@ -319,7 +318,7 @@ func _present_screen(target: int) -> void:
 	presented_screen_count = DisplayServer.get_screen_count()
 	spatial_output.present(preview, target)
 	if managed_desktop:
-		# The shortcut must work before the first app is open, because the pointer is already held.
+		# The shortcut must work before the first screen is added, because the pointer is already held.
 		_command("shortcuts", 0)
 	output_started.emit()
 
@@ -353,7 +352,7 @@ func _screen_area(screen: int) -> Rect2i:
 	return Rect2i(DisplayServer.screen_get_position(screen), DisplayServer.screen_get_size(screen))
 
 
-## Closing an app also removes a screen, its virtual monitor. The output only ends when its own screen is gone.
+## Removing one of our screens also removes a display. The output only ends when its own screen is gone.
 static func is_output_lost(presented: Rect2i, current: Rect2i, is_candidate: bool) -> bool:
 	return current != presented and (not is_candidate or current.size != presented.size)
 
@@ -423,19 +422,28 @@ func app_entries() -> Array:
 	if app_query != null and (installed_apps.is_empty() or not app_query.is_alive()):
 		_finish_app_query()
 	_refresh_apps()
-	var choices: Array = [
+	return installed_apps
+
+
+func adds_screens() -> bool:
+	return managed_desktop
+
+
+func share_entries() -> Array:
+	return [
 		{"id": DESKTOP_WINDOW, "label": tr("Share desktop window"), "share": true},
 		{"id": DESKTOP_MONITOR, "label": tr("Share entire monitor"), "share": true},
 	]
-	for entry: Dictionary in installed_apps:
-		if not managed_desktop or not str(entry["id"]).begins_with("desktop-profile:"):
-			choices.append(entry)
-	return choices
+
+
+## Workspaces from older versions have an app in each window.
+func saved_app(app: String) -> String:
+	return SCREEN if adds_screens() and app not in [DESKTOP_WINDOW, DESKTOP_MONITOR] else app
 
 
 func close_label(id: int) -> String:
 	if id in desktop_monitors:
-		return "Release app"
+		return "Remove screen"
 	if id in desktop_windows:
 		return "Stop sharing"
 	return "Close app" if id in active else "Close window"
@@ -445,20 +453,15 @@ func launch_app_panel(id: int, app: String) -> void:
 	if id < 0:
 		return
 	var capture := {"app_id": app, "size": [capture_size.x, capture_size.y], "fps": capture_rate}
-	if app in [DESKTOP_WINDOW, DESKTOP_MONITOR]:
-		_command("launch", id, capture)
-	elif managed_desktop:
-		if not missing_dependencies.is_empty() or not dependency_problem.is_empty():
-			status.text = "Install Linux support from the Displays settings first."
-			return
-		_command("open_on_desktop", id, capture)
-	elif pid > 0 or _check_dependencies():
+	if app == SCREEN and not (missing_dependencies.is_empty() and dependency_problem.is_empty()):
+		status.text = "Install Linux support from the Displays settings first."
+	elif app in [SCREEN, DESKTOP_WINDOW, DESKTOP_MONITOR] or pid > 0 or _check_dependencies():
 		_command("launch", id, capture)
 
 
 func high_rate_note() -> String:
 	if managed_desktop:
-		return "Plasma limits app windows to 60 FPS. Shared monitors and windows can reach 120."
+		return "Plasma limits screens to 60 FPS. Shared monitors and windows can reach 120."
 	return "App windows get as close to 120 FPS as this computer allows. A lower resolution helps."
 
 
@@ -661,16 +664,6 @@ func pending_window_choice() -> Dictionary:
 			request["panel"] = id
 			return request
 	return {}
-
-
-func can_switch_window(id: int) -> bool:
-	return id in desktop_monitors
-
-
-func switch_window(id: int, app: String) -> void:
-	if can_switch_window(id) and not app.is_empty():
-		_command("open_on_desktop", id, {"app_id": app, "size": [capture_size.x, capture_size.y],
-			"fps": capture_rate})
 
 
 func can_turn_window(id: int) -> bool:

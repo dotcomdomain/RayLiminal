@@ -95,7 +95,7 @@ class SavedPermission:
                 json.dump(tokens, file)
             pending.replace(self.path)
         except OSError as error:
-            # The app still opens. KDE asks again next time.
+            # The screen still opens. KDE asks again next time.
             print(f"Could not save the KDE permission: {error}", file=sys.stderr)
 
 
@@ -171,7 +171,7 @@ class ScreenCast:
                 raise RuntimeError(f"Desktop window selection {reason}.")
             code, results = response
             if code == 1:
-                raise RuntimeError("KDE permission was not granted. Open the app again to retry."
+                raise RuntimeError("KDE permission was not granted. Add the screen again to retry."
                                    if self.interactive else "Desktop window selection cancelled.")
             if code != 0:
                 raise RuntimeError("The desktop portal could not share the window.")
@@ -215,7 +215,7 @@ class ScreenCast:
         persist = self.can_persist()
         token = self.permission.token() if persist else ""
         if persist and not token and not self.confirm(PERMISSION_NOTICE):
-            raise RuntimeError("Opening the app was cancelled.")
+            raise RuntimeError("Adding the screen was cancelled.")
         result = self.request(interface, "CreateSession", "(a{sv})", (),
                               {"session_handle_token": variant("s", "s" + uuid.uuid4().hex)})
         self.session = result["session_handle"]
@@ -358,7 +358,7 @@ class VirtualMonitor:
         return (self.pixels[1] > self.pixels[0]) == (self.chosen[1] > self.chosen[0])
 
     def turn(self, portrait):
-        """Make the monitor tall or wide. The app on it lays itself out again."""
+        """Make the monitor tall or wide. The windows on it lay themselves out again."""
         self.chosen = tuple(sorted(self.chosen, reverse=not portrait))
         if self.pixels and not self.has_chosen_shape():
             # Rotating works on every Plasma version, also where a virtual monitor has one fixed size.
@@ -375,7 +375,7 @@ class VirtualMonitor:
             if not self.has_chosen_shape():
                 self.chosen = self.chosen[::-1]
                 self.rotate(not self.rotated)
-                self.portal.report("This window could not be turned.")
+                self.portal.report("This screen could not be turned.")
 
     def close(self):
         self.stop()
@@ -455,17 +455,17 @@ def write_status(directory, message):
     write_json(directory / "app-status.json", message)
 
 
-def capture(portal, gst, directory, width, height, app_path=None, fps=60, frame_path=None):
+def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_path=None):
     from panel_host import FramePacer
 
     workspace = monitor = None
-    if app_path:
+    if screen:
         from kwin_workspace import Workspace
 
         workspace = Workspace(portal, directory)
         portal.report = lambda message: write_status(directory, message)
         portal.confirm = workspace.confirm
-        previous_outputs = workspace.snapshot()["outputs"]
+        previous_outputs = workspace.outputs()
     node, fd = portal.open()
     pipeline = None
     try:
@@ -495,11 +495,9 @@ def capture(portal, gst, directory, width, height, app_path=None, fps=60, frame_
         frame_path = frame_path or directory / "frame.rgba"
         pending = frame_path.with_suffix(".tmp")
         pacer = FramePacer(fps)
-        app_request = directory / "app.json"
         turn_request = directory / "turn.json"
         sizes = None
         if workspace:
-            place_app(workspace, app_path, output)
             (directory / "managed-ready").touch()
         while not portal.cancelled and not portal.closed:
             while context.pending():
@@ -510,14 +508,6 @@ def capture(portal, gst, directory, width, height, app_path=None, fps=60, frame_
                 raise RuntimeError("Window capture failed: " + error.message)
             if event or portal.closed or portal.cancelled:
                 break
-            if workspace and app_request.exists():
-                requested = take_request(app_request)
-                try:
-                    place_app(workspace, requested["path"], output)
-                    message = "App ready. Its window is on the desktop monitor."
-                except (RuntimeError, portal.glib.Error) as error:
-                    message = str(error)
-                write_status(directory, message)
             if monitor:
                 if turn_request.exists():
                     monitor.turn(take_request(turn_request)["portrait"])
@@ -555,25 +545,11 @@ def capture(portal, gst, directory, width, height, app_path=None, fps=60, frame_
                 frame.write(buffer.extract_dup(0, buffer.get_size()))
             pending.replace(frame_path)
     finally:
-        if workspace:
-            workspace.give_back()
         if monitor:
             monitor.close()
         if pipeline:
             pipeline.set_state(gst.State.NULL)
         os.close(fd)
-
-
-def place_app(workspace, desktop_file, output):
-    try:
-        from gi.repository import GioUnix
-        app_info = GioUnix.DesktopAppInfo
-    except ImportError:
-        app_info = workspace.gio.DesktopAppInfo
-    application = app_info.new_from_filename(desktop_file)
-    if application is None:
-        raise RuntimeError("The selected app is no longer installed.")
-    workspace.place(application, output)
 
 
 def key_label(keys):
@@ -696,7 +672,6 @@ def main():
     parser.add_argument("--permission", type=Path)
     parser.add_argument("--release-shortcut", type=Path)
     parser.add_argument("--parent", type=int, default=0)
-    parser.add_argument("--app", metavar="DESKTOP_FILE")
     parser.add_argument("directory", nargs="?", type=Path)
     parser.add_argument("width", nargs="?", type=int)
     parser.add_argument("height", nargs="?", type=int)
@@ -714,7 +689,7 @@ def main():
                 parser.error("directory, width and height are required")
             portal = ScreenCast(gio, glib, args.interactive, args.monitor,
                                 SavedPermission(args.permission) if args.permission else None)
-            capture(portal, gst, args.directory, args.width, args.height, args.app, args.fps, args.frame)
+            capture(portal, gst, args.directory, args.width, args.height, args.interactive, args.fps, args.frame)
     except Exception as error:
         if args.check_json:
             print(json.dumps([str(error)]))
