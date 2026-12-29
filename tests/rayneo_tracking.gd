@@ -53,6 +53,12 @@ func check_session() -> bool:
 	tracking.poll()
 	if usb.commands != [0]:
 		return false
+	tracking.deadline = 0
+	tracking.poll()
+	tracking.poll()
+	if usb.commands != [0, 0]:
+		return false
+	usb.commands = [0]
 	usb.reports = info(0x42)
 	tracking.poll()
 	if usb.commands != [0] or not tracking.localized_message().contains("Unsupported"):
