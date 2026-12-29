@@ -14,7 +14,8 @@ const TRACKING_SETUP := "--tracking"
 const TRACKING_READY := "Glasses tracking is allowed. Unplug the glasses and reconnect them."
 const DESKTOP_WINDOW := "rayliminal:desktop-window"
 const DESKTOP_MONITOR := "rayliminal:desktop-monitor"
-var panel_sizes: Dictionary = {}
+const FRAME_HEADER := 12
+var panel_sizes: Dictionary[int, Vector2i] = {}
 var presented_screen := Rect2i()
 var presented_screen_count := 0
 
@@ -524,7 +525,6 @@ func _process(_delta: float) -> void:
 		if not content.is_empty():
 			state = JSON.parse_string(content)
 	if state is Dictionary:
-		panel_sizes = state.get("sizes", {})
 		frames_dir = str(state.get("frames", instance_dir))
 		var next: Array = state.get("panels", []).map(func(id: Variant) -> int: return int(id))
 		desktop_windows = state.get("desktop_windows", []).map(func(id: Variant) -> int: return int(id))
@@ -535,6 +535,7 @@ func _process(_delta: float) -> void:
 				restore_texture(index)
 				frame_ids.erase(index)
 				source_sizes.erase(index)
+				panel_sizes.erase(index)
 		active = next
 		var message := tr(str(state.get("message_template", state.get("message", ""))))
 		var args: Array = state.get("message_args", [])
@@ -543,14 +544,17 @@ func _process(_delta: float) -> void:
 		if status.text != message:
 			status.text = message
 	for index: int in active:
-		var resolution := _panel_size(index)
-		var pixel_bytes := resolution.x * resolution.y * 4
 		var file := FileAccess.open(frames_dir.path_join("panel-%d.rgba" % index), FileAccess.READ)
-		if file == null or file.get_length() != 4 + pixel_bytes:
+		if file == null or file.get_length() < FRAME_HEADER:
 			continue
 		var serial := file.get_32()
+		var resolution := Vector2i(file.get_32(), file.get_32())
+		var pixel_bytes := resolution.x * resolution.y * 4
+		if file.get_length() != FRAME_HEADER + pixel_bytes:
+			continue
 		if serial != frame_ids.get(index, 0):
 			frame_ids[index] = serial
+			panel_sizes[index] = resolution
 			_read_source_size(index, resolution)
 			upload_frame(index, file.get_buffer(pixel_bytes), resolution)
 	if pid > 0 and not OS.is_process_running(pid):
@@ -567,25 +571,11 @@ func _read_source_size(index: int, resolution: Vector2i) -> void:
 	if sizes is Dictionary and sizes != source_sizes.get(index, {}):
 		source_sizes[index] = sizes
 		# The log is what a report about a wrong picture needs.
-		print("Panel %d: panel size %s, received %s, virtual monitor %s" % [index + 1, resolution, sizes["stream"], sizes["monitor"]])
-
-
-## The part of the panel that shows the monitor. The rest is border.
-static func picture_share(resolution: Vector2i, sizes: Dictionary) -> Vector2:
-	var monitor: Variant = sizes.get("monitor")
-	if not monitor is Array or monitor.size() != 2 or float(monitor[0]) <= 0.0 or float(monitor[1]) <= 0.0:
-		return Vector2.ONE
-	var ratio := (float(monitor[0]) / float(monitor[1])) / (float(resolution.x) / resolution.y)
-	return Vector2(minf(1.0, ratio), minf(1.0, 1.0 / ratio))
+		print("Panel %d: picture %s, received %s, virtual monitor %s" % [index + 1, resolution, sizes["stream"], sizes["monitor"]])
 
 
 func _panel_size(index: int) -> Vector2i:
-	var dimensions: Array = panel_sizes.get(str(index), [])
-	if dimensions.size() == 2:
-		var resolution := Vector2i(int(dimensions[0]), int(dimensions[1]))
-		if resolution in CAPTURE_SIZES:
-			return resolution
-	return capture_size
+	return panel_sizes.get(index, capture_size)
 
 
 func _clear_backend() -> void:
@@ -680,10 +670,9 @@ func _update_spatial_pointer() -> void:
 			if not panel.visible:
 				continue
 			var corners: Array = []
-			var share := picture_share(_panel_size(id), source_sizes.get(id, {}))
+			var half: Vector2 = workspace.panel_size(index) / 2.0
 			for direction: Vector2 in [Vector2(-1, 1), Vector2(1, 1), Vector2(1, -1), Vector2(-1, -1)]:
-				var world := panel.to_global(Vector3(direction.x * share.x * Workspace.PANEL_WIDTH / 2,
-					direction.y * share.y * Workspace.PANEL_HEIGHT / 2, 0))
+				var world := panel.to_global(Vector3(direction.x * half.x, direction.y * half.y, 0))
 				if camera.is_position_behind(world):
 					break
 				var projected := camera.unproject_position(world) / host.size

@@ -633,14 +633,13 @@ func _load_image(path: String) -> void:
 
 
 func _set_image_texture(index: int, image: Image) -> void:
-	var size := Vector2i(1920, 1080)
-	var fit := minf(float(size.x) / image.get_width(), float(size.y) / image.get_height())
-	var fitted := (Vector2(image.get_size()) * fit).round()
-	image.resize(maxi(1, int(fitted.x)), maxi(1, int(fitted.y)), Image.INTERPOLATE_LANCZOS)
+	var size := Vector2(image.get_size())
+	var fit := minf(sqrt(1920.0 * 1080.0 / (size.x * size.y)), 8192.0 / maxf(size.x, size.y))
+	image.resize(maxi(1, roundi(size.x * fit)), maxi(1, roundi(size.y * fit)), Image.INTERPOLATE_LANCZOS)
 	image.convert(Image.FORMAT_RGBA8)
-	var frame := Image.create_empty(size.x, size.y, false, Image.FORMAT_RGBA8)
+	var frame := Image.create_empty(image.get_width(), image.get_height(), false, Image.FORMAT_RGBA8)
 	frame.fill(Color.BLACK)
-	frame.blend_rect(image, Rect2i(Vector2i.ZERO, image.get_size()), (size - image.get_size()) / 2)
+	frame.blend_rect(image, Rect2i(Vector2i.ZERO, image.get_size()), Vector2i.ZERO)
 	workspace.set_panel_texture(index, ImageTexture.create_from_image(frame))
 	source_names[index] = "Local image"
 	_update_status()
@@ -650,7 +649,13 @@ func _show_platform_frame(id: int, texture: Texture2D) -> void:
 	var index := panel_ids.find(id)
 	if index < 0:
 		return
+	var shape := workspace.panel_size(index)
 	workspace.set_panel_texture(index, texture)
+	if shape != workspace.panel_size(index):
+		if zoomed_id >= 0:
+			var zoomed := panel_ids.find(zoomed_id)
+			workspace.set_layout(zoomed, _zoom_layout(zoomed))
+		save_timer.start()
 	if source_names[index] != "Live display":
 		source_names[index] = "Live display"
 		if selected == index:
@@ -717,6 +722,11 @@ func _load_layout() -> void:
 				unique[slots[index]] = true
 		if unique.size() == workspace.panels.size():
 			workspace.layout_slots.assign(unique.keys())
+	var shapes: Variant = config.get_value("workspace", "shapes", PackedFloat32Array())
+	if shapes is PackedFloat32Array:
+		for index in range(saved_indexes.size()):
+			if saved_indexes[index] < shapes.size():
+				workspace.set_shape(index, shapes[saved_indexes[index]])
 	workspace.set_spacing(spacing)
 	for index in range(saved_indexes.size()):
 		var values: Variant = config.get_value("panels", str(saved_indexes[index]), PackedFloat32Array())
@@ -761,14 +771,18 @@ func _toggle_zoom(index: int) -> void:
 	for i in range(panel_ids.size()):
 		zoomed_visibility.append(workspace.panels[i].visible)
 		workspace.panels[i].visible = i == index
+	workspace.set_layout(index, _zoom_layout(index))
+
+
+func _zoom_layout(index: int) -> PackedFloat32Array:
 	var layout := PackedFloat32Array(Workspace.DEFAULT_LAYOUT)
-	var slot: int = workspace.layout_slots[index]
-	var column := slot % 7
-	layout[0] = -ceili(column / 2.0) * (-1 if column % 2 == 1 else 1) * spacing
-	var row := floori(slot / 7.0)
-	layout[1] = -ceili(row / 2.0) * (1 if row % 2 == 1 else -1) * 23.0
-	layout[3] = 1.15
-	workspace.set_layout(index, layout)
+	var home: Vector2 = workspace.home(index)
+	layout[0] = -home.x
+	layout[1] = -home.y
+	# As large as the view allows, whichever side reaches its edge first.
+	var room := Workspace.DEFAULT_SIZE / workspace.panel_size(index)
+	layout[3] = 1.15 * minf(room.x, room.y)
+	return layout
 
 
 func _restore_zoom() -> void:
@@ -869,6 +883,7 @@ func _write_layout(path: String) -> void:
 	config.set_value("workspace", "layout_slots", workspace.layout_slots)
 	config.set_value("workspace", "follow", workspace.followed())
 	config.set_value("workspace", "follow_anchor", workspace.follow_anchor)
+	config.set_value("workspace", "shapes", workspace.shapes())
 	for index in range(workspace.panels.size()):
 		var layout: PackedFloat32Array = zoomed_layout if panel_ids[index] == zoomed_id else workspace.layouts[index]
 		config.set_value("panels", str(index), layout)

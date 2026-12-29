@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -25,7 +26,7 @@ VIRTUAL_SOURCE = 4
 POINTER_DEVICE = 2
 KEYBOARD_DEVICE = 1
 CURSOR_EMBEDDED = 2
-FRAME_HEADER = struct.Struct("<I")
+FRAME_HEADER = struct.Struct("<III")
 PERSIST_UNTIL_REVOKED = 2
 RESTORE_SECONDS = 3
 PORTAL_SIZE = (1920, 1080)
@@ -265,12 +266,6 @@ class ScreenCast:
             return
         width, height = self.stream_size or capture_size
         x, y = request["xy"]
-        # Skip the borders around a picture that has another shape than the panel.
-        share_x, share_y = picture_share(capture_size, (width, height))
-        x, y = (x - 0.5) / share_x + 0.5, (y - 0.5) / share_y + 0.5
-        if request["pressed"] and not (0 <= x <= 1 and 0 <= y <= 1):
-            return
-        x, y = min(max(x, 0.0), 1.0), min(max(y, 0.0), 1.0)
         self.call(REMOTE_DESKTOP, "NotifyPointerMotionAbsolute",
                   variant("(oa{sv}udd)", (*args, node, x * width, y * height)))
         button = int(request["button"])
@@ -300,10 +295,10 @@ class ScreenCast:
                 pass
 
 
-def picture_share(panel, monitor):
-    """The part of the panel's width and height that the picture covers. The rest is border."""
-    ratio = (monitor[0] / monitor[1]) / (panel[0] / panel[1])
-    return min(1.0, ratio), min(1.0, 1 / ratio)
+def frame_size(chosen, received):
+    """Keep the received shape. The chosen size only limits the number of pixels."""
+    scale = min(1.0, math.sqrt(chosen[0] * chosen[1] / (received[0] * received[1])))
+    return max(1, round(received[0] * scale)), max(1, round(received[1] * scale))
 
 
 def request_size(chosen, monitor):
@@ -312,7 +307,7 @@ def request_size(chosen, monitor):
     From Plasma 6.8 a virtual monitor takes the size that the stream asks for. On a rotated monitor
     KWin instead squeezes the picture into that size, so then ask for the size the monitor has.
     """
-    if min(picture_share(chosen, monitor)) > 0.99:
+    if abs(chosen[0] * monitor[1] / (chosen[1] * monitor[0]) - 1) < 0.01:
         return chosen
     for width, height in (chosen, PORTAL_SIZE):
         for size in ((width, height), (height, width)):
@@ -365,15 +360,27 @@ class VirtualMonitor:
 
 def frame_pipeline(gst, source, width, height):
     pipeline = gst.parse_launch(
-        f"{source} ! videoconvert ! videoscale add-borders=true ! "
-        f"video/x-raw,format=RGBA,width={width},height={height},pixel-aspect-ratio=1/1 ! "
+        f"{source} ! capsfilter name=source caps=video/x-raw ! videoconvert ! videoscale add-borders=false ! "
+        "capsfilter name=panel caps=video/x-raw,format=RGBA ! "
         "appsink name=frames max-buffers=1 drop=true sync=false"
     )
+    panel = pipeline.get_by_name("panel")
+
+    def follow_shape(_pad, info):
+        # This runs before the first frame of a new size continues, so no frame is ever stretched.
+        event = info.get_event()
+        if event.type == gst.EventType.CAPS:
+            size = frame_size((width, height), caps_size(event.parse_caps()))
+            panel.set_property("caps", gst.Caps.from_string(
+                "video/x-raw,format=RGBA,pixel-aspect-ratio=1/1,width=%d,height=%d" % size))
+        return gst.PadProbeReturn.OK
+
+    pipeline.get_by_name("source").get_static_pad("src").add_probe(
+        gst.PadProbeType.EVENT_DOWNSTREAM, follow_shape)
     return pipeline, pipeline.get_by_name("frames")
 
 
-def stream_size(source):
-    caps = source.get_static_pad("src").get_current_caps()
+def caps_size(caps):
     if caps is None:
         return None
     structure = caps.get_structure(0)
@@ -409,9 +416,7 @@ def capture(portal, gst, directory, width, height, app_path=None, fps=60, frame_
             (directory / "monitor-name").write_text(output)
             monitor = VirtualMonitor(portal, workspace, output, (width, height))
             monitor.prepare()
-        pipeline, sink = frame_pipeline(
-            gst, f"pipewiresrc fd={fd} path={node} ! capsfilter name=source caps=video/x-raw", width, height,
-        )
+        pipeline, sink = frame_pipeline(gst, f"pipewiresrc fd={fd} path={node}", width, height)
         source = pipeline.get_by_name("source")
         if monitor:
             def ask_for(size):
@@ -476,15 +481,16 @@ def capture(portal, gst, directory, width, height, app_path=None, fps=60, frame_
                 continue
             pacer.accept(time.monotonic())
             buffer = sample.get_buffer()
-            if buffer.get_size() != width * height * 4:
+            picture = caps_size(sample.get_caps())
+            if buffer.get_size() != picture[0] * picture[1] * 4:
                 raise RuntimeError("Unexpected PipeWire window frame size.")
-            delivered = {"stream": stream_size(source), "monitor": monitor and portal.stream_size}
+            delivered = {"stream": caps_size(source.get_static_pad("src").get_current_caps()), "monitor": monitor and portal.stream_size}
             if delivered != sizes:
                 sizes = delivered
                 write_json(directory / "sizes.json", sizes)
             sequence = (sequence % 0xFFFFFFFF) + 1
             with pending.open("wb") as frame:
-                frame.write(FRAME_HEADER.pack(sequence))
+                frame.write(FRAME_HEADER.pack(sequence, *picture))
                 frame.write(buffer.extract_dup(0, buffer.get_size()))
             pending.replace(frame_path)
     finally:

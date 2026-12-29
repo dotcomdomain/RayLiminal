@@ -25,7 +25,8 @@ CAPTURE_SIZES = {(960, 540), (1280, 720), DEFAULT_SIZE, (2560, 1440)}
 CAPTURE_RATES = {20, 30, 60, 120}
 FPS = 60
 BANDS = 20
-FRAME_HEADER = struct.Struct("<I")
+# Serial number, width and height.
+FRAME_HEADER = struct.Struct("<III")
 X11_LIBRARY = "libX11.so.6"
 XTEST_LIBRARY = "libXtst.so.6"
 DESKTOP_WINDOW_ID = "rayliminal:desktop-window"
@@ -378,7 +379,7 @@ class Panel:
             self.x11.destroy(image)
         if changed:
             self.sequence += 1
-            atomic_write(self.frame_path, FRAME_HEADER.pack(self.sequence), self.pixels)
+            atomic_write(self.frame_path, FRAME_HEADER.pack(self.sequence, *self.size), self.pixels)
 
     def convert(self, data):
         """Convert BGRX to RGBA, only where the picture changed since the last frame."""
@@ -506,7 +507,6 @@ class Panel:
 class DesktopCapture:
     def __init__(self, directory, desktop_file="", size=DEFAULT_SIZE, fps=60, monitor=False,
                  frame_path=None):
-        self.size = size
         self.directory = directory
         self.frame_path = frame_path or directory / "frame.rgba"
         self.managed = bool(desktop_file)
@@ -714,7 +714,6 @@ def main(instance, parent):
                     panel.frame_path.unlink(missing_ok=True)
                     last_status = failure
             state = json.dumps({**last_status, "panels": sorted(slots), "frames": str(frames),
-                                "sizes": {i: panel.size for i, panel in slots.items()},
                                 "desktop_windows": sorted(i for i, panel in slots.items()
                                                           if isinstance(panel, DesktopCapture) and not panel.managed),
                                 "desktop_monitors": sorted(i for i, panel in slots.items()
