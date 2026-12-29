@@ -675,7 +675,7 @@ def main(instance, parent):
                             last_status = display_status("Adding a screen.")
                             continue
                         if not shutil.which("Xvfb"):
-                            raise RuntimeError("Xvfb is required for app panels. On Debian or Ubuntu, run: sudo apt install xvfb")
+                            raise RuntimeError("Xvfb is required for screens. On Debian or Ubuntu, run: sudo apt install xvfb")
                         if x11 is None:
                             x11 = X11()
                         slots[index] = Panel(x11, directory, size=size, fps=fps, frame_path=frame_path)

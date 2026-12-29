@@ -214,8 +214,8 @@ func _setup_capture(row: Container) -> void:
 	for fps: int in DisplayPanels.CAPTURE_RATES:
 		rate.add_item("%d FPS" % fps)
 	rate.select(DisplayPanels.CAPTURE_RATES.find(DisplayPanels.saved_rate(preferences)))
-	resolution.tooltip_text = "Capture resolution for new app windows"
-	rate.tooltip_text = "Capture frame rate for new app windows"
+	resolution.tooltip_text = "Capture resolution for new windows"
+	rate.tooltip_text = "Capture frame rate for new windows"
 	row.add_child(resolution)
 	row.add_child(rate)
 	var note := Label.new()

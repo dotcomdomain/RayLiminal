@@ -110,7 +110,7 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 	spatial_output.controls.adapter = self
 	add_child(spatial_output)
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	status.text = "Use Open app on the glasses display."
+	status.text = "Use Add screen on the glasses display."
 	contents.add_child(status)
 	install_pointer = add_button(contents, "Install KDE spatial pointer", _run_setup.bind(POINTER_SETUP))
 	var bundle := OS.get_executable_path().get_base_dir()
@@ -282,7 +282,7 @@ func _poll_setup() -> void:
 		_report_setup(_setup_result("KDE pointer setup did not finish."))
 		return
 	if _check_dependencies():
-		status.text = "Linux support is ready. Use Open app on the glasses display."
+		status.text = "Linux support is ready. Use Add screen on the glasses display."
 		return
 	if not succeeded:
 		_report_setup(_setup_result("Linux setup did not finish."))
@@ -629,7 +629,7 @@ func _process(_delta: float) -> void:
 			upload_frame(index, file.get_buffer(pixel_bytes), resolution, shape.aspect())
 	if pid > 0 and not OS.is_process_running(pid):
 		_clear_backend()
-		status.text = "The Linux display worker stopped. Open an app to restart it."
+		status.text = "The Linux display worker stopped. Add a screen to restart it."
 
 
 func _read_source_size(index: int, resolution: Vector2i) -> void:
