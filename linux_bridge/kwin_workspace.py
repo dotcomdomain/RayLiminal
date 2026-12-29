@@ -165,7 +165,8 @@ class Workspace:
         new_window = next((action for action in application.list_actions()
                            if action.casefold().replace("-", "") == "newwindow"), None)
         window = self.choose_window(choices, allow_new=True) if choices else None
-        requested_new = window == "new"
+        requested_new = window == "new" or (not choices and bool(matching_windows(
+            snapshot, desktop_id, class_ids, output, include_assigned=True)))
         if window is None or requested_new:
             if requested_new and new_window:
                 application.launch_action(new_window, None)
@@ -232,12 +233,12 @@ class Workspace:
             choices.unlink(missing_ok=True)
 
 
-def matching_windows(snapshot, desktop_id, class_ids, output):
+def matching_windows(snapshot, desktop_id, class_ids, output, include_assigned=False):
     desktop_id = desktop_id.casefold()
     matches = []
     for window in reversed(snapshot["windows"]):
         # A window already assigned to another panel belongs to that panel.
-        if window["output"].startswith(VIRTUAL_PREFIX) and window["output"] != output:
+        if not include_assigned and window["output"].startswith(VIRTUAL_PREFIX) and window["output"] != output:
             continue
         desktop = Path(window["desktop"]).name.casefold()
         if desktop.endswith(".desktop"):

@@ -30,7 +30,7 @@ godot --path .
 
 ## 眼镜内控制
 
-Linux 或 Android 开启外接显示输出后，眼镜中会显示**应用**、**布局**、**打开应用**、**关闭应用**、**添加面板**、**删除面板**和**重新居中**。点击编号按钮可以切换选中的面板。在眼镜中选择应用，即可在该面板中打开它。滚动应用列表可查看更多应用。关闭应用会保留面板，删除面板会保留其他面板的位置。
+Linux 或 Android 开启外接显示输出后，使用眼镜中的工具栏直接打开应用窗口、切换布局模式和重新居中。关闭窗口时会保留其他窗口的位置。
 
 - 在 Linux 上，将鼠标移到眼镜的输出画面。在**应用**模式下，可点击、滚动和输入。在**布局**模式下，按住左键拖动可移动面板，按住右键拖动可旋转，滚轮可缩放，Shift 加滚轮可调整距离。按 F2 切换模式，按 F3 重新居中。
 - 在 Android 上，启动外接输出后，在手机上点击**触控板**。滑动移动光标，轻触执行点击。在应用模式下双指滑动可滚动，在布局模式下双指捏合可缩放面板。点击**拖动**或**旋转**可开始拖动，再轻触触控板结束。也可使用触控板上的文本输入框或返回按钮。Android 和 Shizuku 权限提示会显示在手机上。
@@ -46,6 +46,8 @@ Linux、Android 和 Windows 均通过 USB 直接读取 IMU 原始报告，并使
 USB 适配器负责访问设备并开启或关闭 IMU 数据流。`tracking/rayneo_imu.gd` 负责数据包分帧、主板识别、时间戳处理、坐标轴转换和结合重力的陀螺仪数据融合。当前滤波器利用重力校正俯仰和滚转，偏航仍可能漂移。还需要使用实机验证 GT Max 在 Linux 和 Windows 上能否读取 HID 报告、Android 输出视频时能否访问 USB，以及三个平台上的坐标轴方向、漂移和重新连接表现。
 
 协议参考资料包括采用 MIT 许可证的 [RayNeo USB SDK](https://github.com/wheaney/RayNeo-Air-3S-Pro-OpenVR)、[DroidDeck 的 Android USB 实现说明](https://github.com/Droid-Deck/DroidDeck/blob/main/docs/third-party/rayneo/README.md)和 [XR Linux Driver 的机型与坐标轴映射](https://github.com/wheaney/XRLinuxDriver/blob/main/src/devices/rayneo.c)。原生适配器和共用滤波器均在 RayLiminal 中实现。
+
+应用会在自己的窗口中打开，无需先添加空白面板。可通过窗口标题栏移动、最大化、还原或关闭窗口，并拖动右下角调整大小。新窗口默认以 1920 × 1080、30 FPS 捕获，可在主界面设置。窗口工具可保存及载入命名工作区。Linux 还可使用系统对话框分享整个显示器。
 
 ## 原生 VR 模式
 

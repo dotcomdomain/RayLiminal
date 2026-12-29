@@ -11,7 +11,6 @@ const DemoPanel = preload("res://spatial/demo_panel.gd")
 const PoseSimulator = preload("res://tracking/pose_simulator.gd")
 const RayNeoUsbPose = preload("res://tracking/rayneo_usb_pose.gd")
 const SpatialOutput = preload("res://displays/spatial_output.gd")
-const LEGACY_PANELS := ["Left", "Center", "Right"]
 const LOCALES := ["", "en", "zh_CN"]
 var settings_path := "user://layout.cfg"
 var language_path := "user://language.cfg"
@@ -22,7 +21,16 @@ var panel_ids: Array[int] = []
 var demo_surfaces: Array[SubViewport] = []
 var next_id := 0
 var demo_textures: Array[ViewportTexture] = []
-var selected := 0
+var selected := -1
+var test_mode := false
+var window_sources: Array[Dictionary] = []
+var restore_ids: Array[int] = []
+var restoring_id := -1
+var restore_deadline := 0
+var profile_dialog: ConfirmationDialog
+var zoomed_id := -1
+var zoomed_layout := PackedFloat32Array()
+var zoomed_visibility: Array[bool] = []
 var language := OptionButton.new()
 var image_picker: FileDialog
 var status := Label.new()
@@ -50,7 +58,8 @@ var driver_error := ""
 
 
 func _ready() -> void:
-	var testing := "--smoke-test" in OS.get_cmdline_user_args()
+	test_mode = "--smoke-test" in OS.get_cmdline_user_args()
+	var testing := test_mode
 	if testing:
 		settings_path = "user://smoke-layout-%d.cfg" % Time.get_ticks_usec()
 	var language_index := _load_language()
@@ -91,6 +100,9 @@ func _ready() -> void:
 	displays.panel_ids = panel_ids
 	displays.workspace_action.connect(_workspace_action)
 	displays.look_requested.connect(_rotate)
+	displays.open_app_requested.connect(_launch_window)
+	displays.output_started.connect(_recenter)
+	displays.window_title = _window_title
 
 	if displays is LinuxDisplays or displays is AndroidDisplays:
 		_button(header, "Displays", displays.open_menu)
@@ -110,6 +122,8 @@ func _ready() -> void:
 		header.add_child(displays.trackpad_button)
 
 	var settings_row := _bar(stack)
+	if displays is LinuxDisplays or displays is AndroidDisplays:
+		_setup_capture(settings_row)
 	if OS.get_name() in ["Linux", "Android", "Windows"]:
 		driver_pose = RayNeoUsbPose.new()
 		driver_toggle = CheckButton.new()
@@ -138,6 +152,7 @@ func _ready() -> void:
 	session_row.add_child(status)
 	if OS.get_name() in ["Linux", "Windows"]:
 		vr = VrSession.new()
+		vr.adapter = displays
 		add_child(vr)
 		vr.changed.connect(_vr_changed)
 		vr_button.text = "Enter VR"
@@ -204,9 +219,42 @@ func _refresh_translation() -> void:
 	_update_status()
 
 
-func _add_panel_from_ui() -> void:
-	_add_panel()
+func _setup_capture(row: Container) -> void:
+	var preferences := ConfigFile.new()
+	preferences.load("user://capture.cfg")
+	var resolution := OptionButton.new()
+	for size: Vector2i in DisplayPanels.CAPTURE_SIZES:
+		resolution.add_item("%d × %d" % [size.x, size.y])
+	resolution.select(clampi(int(preferences.get_value("capture", "size", 2)), 0, resolution.item_count - 1))
+	var rate := OptionButton.new()
+	for fps: int in DisplayPanels.CAPTURE_RATES:
+		rate.add_item("%d FPS" % fps)
+	rate.select(clampi(int(preferences.get_value("capture", "rate", 1)), 0, rate.item_count - 1))
+	resolution.tooltip_text = tr("Capture resolution for new app windows")
+	rate.tooltip_text = tr("Capture frame rate for new app windows")
+	row.add_child(resolution)
+	row.add_child(rate)
+	var apply := func(_index: int) -> void:
+		displays.capture_size = DisplayPanels.CAPTURE_SIZES[resolution.selected]
+		displays.capture_rate = DisplayPanels.CAPTURE_RATES[rate.selected]
+		preferences.set_value("capture", "size", resolution.selected)
+		preferences.set_value("capture", "rate", rate.selected)
+		preferences.save("user://capture.cfg")
+	resolution.item_selected.connect(apply)
+	rate.item_selected.connect(apply)
+	apply.call(0)
+
+
+func _window_title(id: int) -> String:
+	var index := panel_ids.find(id)
+	return str(window_sources[index].get("label", "")) if index >= 0 else ""
+
+
+func _launch_window(app: String, label: String) -> void:
+	_restore_zoom()
+	_add_panel({"type": "app", "app": app, "label": label})
 	selected = panel_ids.size() - 1
+	displays.launch_app_panel(panel_ids[selected], app)
 	save_timer.start()
 
 
@@ -217,12 +265,12 @@ func _panel_id(index: int) -> int:
 func _workspace_action(action: String, index: int) -> void:
 	match action:
 		"select": selected = index
-		"add": _add_panel_from_ui()
 		"delete": _delete_panel(index)
 		"edit": save_timer.start()
 		"recenter": _recenter()
 		"image": _open_image()
-		"demo": _restore_demo()
+		"maximize": _toggle_zoom(index)
+		"profiles": _open_profiles()
 		"reset": _reset_layout()
 		"spacing": _set_spacing(clampf(spacing + index, 42, 67))
 
@@ -232,29 +280,36 @@ func _delete_panel(index: int) -> void:
 		index = selected
 	if index < 0 or index >= panel_ids.size():
 		return
+	_restore_zoom()
 	var id := panel_ids[index]
 	panel_ids.remove_at(index)
+	window_sources.remove_at(index)
+	restore_ids.erase(id)
 	if displays != null:
 		displays.stop_app_panel(id)
 		displays.captured.erase(id)
 	workspace.remove_panel(index)
-	demo_surfaces[index].queue_free()
+	if is_instance_valid(demo_surfaces[index]):
+		demo_surfaces[index].queue_free()
 	demo_surfaces.remove_at(index)
 	demo_textures.remove_at(index)
 	source_names.remove_at(index)
-	if panel_ids.is_empty():
-		_add_panel()
 	selected = mini(index, panel_ids.size() - 1)
 	_refresh_translation()
 	save_timer.start()
 
 
-func _add_panel() -> void:
+func _add_panel(source: Dictionary = {}) -> void:
 	var index := workspace.panels.size()
 	workspace.add_panel()
 	panel_ids.append(next_id)
 	next_id += 1
-	source_names.append("Demo")
+	window_sources.append(source)
+	source_names.append("Demo" if test_mode else str(source.get("label", "")))
+	if not test_mode:
+		demo_surfaces.append(null)
+		demo_textures.append(null)
+		return
 	var surface := SubViewport.new()
 	surface.disable_3d = true
 	surface.size = DemoPanel.SURFACE
@@ -312,6 +367,7 @@ func _present_desktop() -> void:
 
 
 func _process(_delta: float) -> void:
+	_restore_next_app()
 	if _driver_tracking_enabled():
 		_poll_driver_pose()
 		return
@@ -398,6 +454,20 @@ func _rotate(degrees: Vector2) -> void:
 	workspace.set_head_pose(yaw * pitch)
 
 
+func _input(event: InputEvent) -> void:
+	if is_instance_valid(vr) and vr.active and is_instance_valid(vr.controls):
+		var hovered := get_viewport().gui_get_hovered_control()
+		if (hovered is BaseButton or hovered is LineEdit
+				or (is_instance_valid(profile_dialog) and profile_dialog.visible)
+				or (is_instance_valid(image_picker) and image_picker.visible)):
+			if event is InputEventMouseButton and not event.pressed:
+				vr.controls.cancel_input()
+			return
+		var desktop_size := get_viewport_rect().size
+		if desktop_size.x > 0 and desktop_size.y > 0 and vr.controls.handle_desktop_input(event, desktop_size):
+			get_viewport().set_input_as_handled()
+
+
 func _start_vr_from_cli() -> void:
 	if _vr_needs_renderer_restart():
 		_restart_for_vr()
@@ -472,7 +542,7 @@ func _reset_layout() -> void:
 
 
 func _open_image() -> void:
-	image_panel_id = _panel_id(selected)
+	image_panel_id = -1
 	var host: Window = desktop_output if desktop_output != null else displays.workspace_window()
 	if is_instance_valid(image_picker):
 		image_picker.queue_free()
@@ -487,13 +557,21 @@ func _open_image() -> void:
 
 
 func _load_image(path: String) -> void:
-	var index := panel_ids.find(image_panel_id)
-	if index < 0:
-		return
 	var image := Image.load_from_file(path)
 	if image == null or image.is_empty():
 		status.text = tr("This image could not be opened.")
 		return
+	var index := panel_ids.find(image_panel_id) if test_mode else -1
+	if index < 0:
+		_restore_zoom()
+		_add_panel({"type": "image", "path": path, "label": path.get_file()})
+		index = panel_ids.size() - 1
+		selected = index
+		save_timer.start()
+	_set_image_texture(index, image)
+
+
+func _set_image_texture(index: int, image: Image) -> void:
 	var size := Vector2i(1920, 1080)
 	var fit := minf(float(size.x) / image.get_width(), float(size.y) / image.get_height())
 	var fitted := (Vector2(image.get_size()) * fit).round()
@@ -530,7 +608,7 @@ func _restore_demo() -> void:
 
 func _restore_panel(index: int) -> void:
 	workspace.set_panel_texture(index, demo_textures[index])
-	source_names[index] = "Demo"
+	source_names[index] = "Demo" if test_mode else str(window_sources[index].get("label", ""))
 	if selected == index:
 		_update_status()
 
@@ -542,16 +620,33 @@ func _load_layout() -> void:
 	spacing = 47.0
 	if (saved_spacing is float or saved_spacing is int) and is_finite(float(saved_spacing)):
 		spacing = clampf(float(saved_spacing), 42.0, 67.0)
-	var legacy := not config.has_section_key("workspace", "panel_count") and config.has_section("panels")
-	var saved_count: Variant = config.get_value("workspace", "panel_count", 1)
-	var count := LEGACY_PANELS.size() if legacy else 1
-	if not legacy and saved_count is int and saved_count > 0:
-		# Every saved panel has a layout entry. Bound recovery by the entries
-		# actually present so a damaged count cannot allocate unbounded viewports.
-		var saved_keys := config.get_section_keys("panels") if config.has_section("panels") else PackedStringArray()
-		count = mini(saved_count, maxi(1, saved_keys.size()))
-	while workspace.panels.size() < count:
-		_add_panel()
+	var saved_count: Variant = config.get_value("workspace", "panel_count", 0)
+	var saved_keys := config.get_section_keys("panels") if config.has_section("panels") else PackedStringArray()
+	var count := mini(saved_count, saved_keys.size()) if saved_count is int and saved_count > 0 else 0
+	var saved_indexes: Array[int] = []
+	if test_mode:
+		while workspace.panels.size() < count:
+			_add_panel()
+		for index in range(count):
+			saved_indexes.append(index)
+	else:
+		for index in range(count):
+			var source: Variant = config.get_value("sources", str(index), {})
+			if not source is Dictionary:
+				continue
+			if source.get("type") == "app" and source.get("app") is String:
+				_add_panel(source)
+				restore_ids.append(panel_ids[-1])
+			elif source.get("type") == "image" and source.get("path") is String:
+				var image := Image.load_from_file(source["path"])
+				if image == null or image.is_empty():
+					continue
+				_add_panel(source)
+				_set_image_texture(panel_ids.size() - 1, image)
+			else:
+				continue
+			saved_indexes.append(index)
+		selected = 0 if not panel_ids.is_empty() else -1
 	var slots: Variant = config.get_value("workspace", "layout_slots", [])
 	if slots is Array and slots.size() == workspace.panels.size():
 		var unique := {}
@@ -561,12 +656,110 @@ func _load_layout() -> void:
 		if unique.size() == slots.size():
 			workspace.layout_slots.assign(slots)
 	workspace.set_spacing(spacing)
-	for index in range(count):
-		var source: int = [1, 0, 2][index] if legacy else index
-		var key: String = LEGACY_PANELS[source] if legacy else str(source)
-		var values: Variant = config.get_value("panels", key, PackedFloat32Array())
+	for index in range(saved_indexes.size()):
+		var values: Variant = config.get_value("panels", str(saved_indexes[index]), PackedFloat32Array())
 		if values is PackedFloat32Array:
 			workspace.set_layout(index, values)
+
+
+func _restore_next_app() -> void:
+	var output := displays.workspace_window()
+	if not ((is_instance_valid(output) and output.visible) or (vr != null and vr.active) or displays.is_output_active()):
+		return
+	var now := Time.get_ticks_msec()
+	if restoring_id >= 0 and not displays.is_live_panel(restoring_id) and now < restore_deadline:
+		return
+	restoring_id = -1
+	while not restore_ids.is_empty():
+		var id: int = restore_ids.pop_front()
+		var index := panel_ids.find(id)
+		if index >= 0:
+			displays.launch_app_panel(id, window_sources[index]["app"])
+			restoring_id = id
+			restore_deadline = now + 120000
+			return
+
+
+func _toggle_zoom(index: int) -> void:
+	if index < 0 or index >= panel_ids.size():
+		return
+	var id := panel_ids[index]
+	var restore := zoomed_id == id
+	_restore_zoom()
+	if restore:
+		return
+	zoomed_id = id
+	zoomed_layout = workspace.layouts[index].duplicate()
+	for i in range(panel_ids.size()):
+		zoomed_visibility.append(workspace.panels[i].visible)
+		workspace.panels[i].visible = i == index
+	var layout := PackedFloat32Array(Workspace.DEFAULT_LAYOUT)
+	var slot: int = workspace.layout_slots[index]
+	var column := slot % 7
+	layout[0] = -ceili(column / 2.0) * (-1 if column % 2 == 1 else 1) * spacing
+	var row := floori(slot / 7.0)
+	layout[1] = -ceili(row / 2.0) * (1 if row % 2 == 1 else -1) * 23.0
+	layout[3] = 1.15
+	workspace.set_layout(index, layout)
+
+
+func _restore_zoom() -> void:
+	if zoomed_id == -1:
+		return
+	var index := panel_ids.find(zoomed_id)
+	if index >= 0:
+		workspace.set_layout(index, zoomed_layout)
+	for i in range(mini(zoomed_visibility.size(), workspace.panels.size())):
+		workspace.panels[i].visible = zoomed_visibility[i]
+	zoomed_visibility.clear()
+	zoomed_id = -1
+
+
+func _open_profiles() -> void:
+	const FOLDER := "user://workspaces"
+	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(FOLDER)) != OK:
+		return
+	var dialog := ConfirmationDialog.new()
+	profile_dialog = dialog
+	dialog.title = tr("Workspaces")
+	dialog.ok_button_text = tr("Save workspace")
+	var fields := VBoxContainer.new()
+	fields.custom_minimum_size.x = 320
+	dialog.add_child(fields)
+	var name_field := LineEdit.new()
+	name_field.placeholder_text = tr("Workspace name")
+	fields.add_child(name_field)
+	var names := OptionButton.new()
+	for file in DirAccess.get_files_at(FOLDER):
+		if file.ends_with(".cfg"):
+			names.add_item(file.get_basename())
+	fields.add_child(names)
+	var load_button := Button.new()
+	load_button.text = tr("Load workspace")
+	load_button.disabled = names.item_count == 0
+	fields.add_child(load_button)
+	dialog.confirmed.connect(func() -> void:
+		var name := name_field.text.strip_edges().validate_filename()
+		if not name.is_empty():
+			_write_layout(FOLDER.path_join(name + ".cfg"))
+		dialog.queue_free()
+	)
+	load_button.pressed.connect(func() -> void:
+		var path := FOLDER.path_join(names.get_item_text(names.selected) + ".cfg")
+		_restore_zoom()
+		while not panel_ids.is_empty():
+			_delete_panel(panel_ids.size() - 1)
+		var previous := settings_path
+		settings_path = path
+		_load_layout()
+		settings_path = previous
+		save_timer.start()
+		dialog.queue_free()
+	)
+	dialog.canceled.connect(dialog.queue_free)
+	var host: Window = displays.workspace_window()
+	(host if is_instance_valid(host) and host.visible else self).add_child(dialog)
+	dialog.popup_centered()
 
 
 func _set_spacing(value: float) -> void:
@@ -593,22 +786,29 @@ func _notification(what: int) -> void:
 
 func _save_layout() -> void:
 	save_timer.stop()
+	_write_layout(settings_path)
+
+
+func _write_layout(path: String) -> void:
 	var config := ConfigFile.new()
 	config.set_value("workspace", "spacing", spacing)
 	config.set_value("workspace", "panel_count", workspace.panels.size())
 	config.set_value("workspace", "layout_slots", workspace.layout_slots)
 	for index in range(workspace.panels.size()):
-		config.set_value("panels", str(index), workspace.layouts[index])
-	if config.save(settings_path) != OK:
+		var layout: PackedFloat32Array = zoomed_layout if panel_ids[index] == zoomed_id else workspace.layouts[index]
+		config.set_value("panels", str(index), layout)
+		config.set_value("sources", str(index), window_sources[index])
+	if config.save(path) != OK:
 		status.text = tr("Layout could not be saved.")
 
 
 func _smoke_test() -> void:
 	await get_tree().process_frame
 	var center := Vector2(scene.size) / 2.0
-	var starts_with_one := workspace.panels.size() == 1
-	for i in range(4):
+	var starts_empty := workspace.panels.is_empty()
+	for i in range(5):
 		_add_panel()
+	selected = 0
 	var hit := workspace.panel_hit(center)
 	var straight := int(hit.z) == 0 and Vector2(hit.x, hit.y).is_equal_approx(Vector2(0.5, 0.5))
 	var side_angle := atan2(workspace.panels[1].position.x, -workspace.panels[1].position.z)
@@ -644,7 +844,7 @@ func _smoke_test() -> void:
 		var pixel := frame.get_pixel(frame.get_width() / 2, frame.get_height() / 2)
 		var corner := frame.get_pixel(0, 0)
 		rendered = Vector3(pixel.r, pixel.g, pixel.b).distance_to(Vector3(corner.r, corner.g, corner.b)) > 0.04
-	var passed: bool = starts_with_one and straight and left and reset and reversed_pan and saved and loaded and restored and edited and recovered and timed and deleted_cleanly and rendered
+	var passed: bool = starts_empty and straight and left and reset and reversed_pan and saved and loaded and restored and edited and recovered and timed and deleted_cleanly and rendered
 	await get_tree().process_frame
 	print("RayLiminal smoke test: ", "passed" if passed else [straight, left, reset, reversed_pan, saved, loaded, restored, edited, recovered, timed, deleted_cleanly, rendered])
 	get_tree().quit(0 if passed else 1)

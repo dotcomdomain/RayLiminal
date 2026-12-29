@@ -3,17 +3,28 @@ extends Node
 
 signal workspace_action(action: String, index: int)
 signal look_requested(angle: Vector2)
+signal open_app_requested(app: String, label: String)
+signal output_started
+
+const CAPTURE_SIZES := [Vector2i(960, 540), Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(2560, 1440)]
+const CAPTURE_RATES := [20, 30, 60]
+var capture_size := Vector2i(1920, 1080)
+var capture_rate := 30
+var vr_input := false
+var output_preferences := ConfigFile.new()
 
 var workspace: Node3D
 var panel_ids: Array[int] = []
 var preview: SubViewport
 var panel_index: Callable
+var window_title: Callable
 var apply_frame: Callable
 var restore_panel: Callable
 var captured: Dictionary[int, ImageTexture] = {}
 
 
 func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Callable) -> void:
+	output_preferences.load("user://display.cfg")
 	preview = view
 	panel_index = selected
 	apply_frame = apply
@@ -103,3 +114,16 @@ func pending_window_choice() -> Dictionary:
 
 func choose_app_window(_id: int, _token: String, _window: String) -> void:
 	pass
+
+
+func is_output_active() -> bool:
+	return false
+
+
+func remember_output(platform: String, target: Variant) -> void:
+	output_preferences.set_value(platform, "target", target)
+	output_preferences.save("user://display.cfg")
+
+
+func preferred_output(platform: String) -> Variant:
+	return output_preferences.get_value(platform, "target", null)

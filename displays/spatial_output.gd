@@ -1,6 +1,8 @@
 extends Window
 ## A native window with its own camera viewing the shared spatial world.
 
+signal stopped
+
 const HUD = preload("res://displays/glasses_controls.gd")
 var controls := HUD.new()
 var source: Camera3D
@@ -40,7 +42,9 @@ func present(preview: Viewport, screen: int) -> void:
 	set_process(true)
 
 
-func stop() -> void:
+func stop(forget := true) -> void:
+	if forget:
+		stopped.emit()
 	controls.cancel_drag()
 	hide()
 	set_process(false)
@@ -50,7 +54,7 @@ func stop() -> void:
 
 func _process(_delta: float) -> void:
 	if not is_instance_valid(source):
-		stop()
+		stop(false)
 		return
 	_sync_camera()
 
@@ -58,6 +62,7 @@ func _process(_delta: float) -> void:
 func _sync_camera() -> void:
 	output_camera.global_transform = source.global_transform
 	output_camera.keep_aspect = source.keep_aspect
+	output_camera.cull_mask = source.cull_mask
 	output_camera.set_perspective(source.fov, source.near, source.far)
 
 

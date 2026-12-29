@@ -3,11 +3,14 @@ extends Node
 
 signal changed(active: bool, message: String)
 
+const VrControls = preload("res://xr/vr_controls.gd")
 const HOLD_SECONDS := 0.7
 var active := false
 var interface: OpenXRInterface
 var viewport: SubViewport
 var origin: XROrigin3D
+var controls: VrControls
+var adapter: Node
 var controllers: Array[XRController3D] = []
 var held := [0.0, 0.0]
 var yaw := Basis.IDENTITY
@@ -42,6 +45,10 @@ func start(world: World3D) -> void:
 	var camera := XRCamera3D.new()
 	origin.add_child(camera)
 	camera.current = true
+	if is_instance_valid(adapter):
+		controls = VrControls.new()
+		viewport.add_child(controls)
+		controls.setup(camera, world, origin, adapter)
 	for hand in ["left_hand", "right_hand"]:
 		var controller := XRController3D.new()
 		controller.tracker = hand
@@ -68,6 +75,8 @@ func stop(message: String = "") -> void:
 	if not active:
 		return
 	active = false
+	if is_instance_valid(controls):
+		controls.cancel_input()
 	set_process(false)
 	interface.pose_recentered.disconnect(recenter)
 	interface.session_stopping.disconnect(_session_lost)
@@ -78,6 +87,7 @@ func stop(message: String = "") -> void:
 	remove_child(viewport)
 	viewport.queue_free()
 	controllers.clear()
+	controls = null
 	XRServer.world_origin = Transform3D.IDENTITY
 	changed.emit(false, message)
 

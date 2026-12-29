@@ -22,6 +22,7 @@ public final class PanelService extends IPanelService.Stub {
     private static final Pattern PACKAGE = Pattern.compile("[a-zA-Z][a-zA-Z0-9_]*(?:\\.[a-zA-Z][a-zA-Z0-9_]*)+");
     private static final Pattern PRINTABLE = Pattern.compile("[A-Za-z0-9 @.,!?_+:/\\-]{1,160}");
     private final java.util.Map<Integer, VirtualDisplay> displays = new java.util.HashMap<>();
+    private final java.util.Map<Integer, android.util.Size> sizes = new java.util.HashMap<>();
     private final int appUid;
     private final Context shell;
 
@@ -31,10 +32,14 @@ public final class PanelService extends IPanelService.Stub {
         shell = context.createPackageContext("com.android.shell", 0);
     }
 
-    @Override public synchronized int createPanel(int index, Surface surface) {
+    @Override public synchronized int createPanel(int index, Surface surface, int width, int height) {
         enforceCaller();
         if (index < 0 || surface == null || !surface.isValid()) {
             throw new IllegalArgumentException("Invalid panel surface.");
+        }
+        if (!((width == 960 && height == 540) || (width == 1280 && height == 720)
+                || (width == 1920 && height == 1080) || (width == 2560 && height == 1440))) {
+            throw new IllegalArgumentException("Unsupported panel resolution.");
         }
         if (displays.get(index) != null) throw new IllegalStateException("This panel already exists.");
         long token = Binder.clearCallingIdentity();
@@ -45,10 +50,11 @@ public final class PanelService extends IPanelService.Stub {
             if (shell.checkSelfPermission("android.permission.ADD_TRUSTED_DISPLAY")
                     == PackageManager.PERMISSION_GRANTED) flags |= TRUSTED_DISPLAY;
             VirtualDisplay created = manager.createVirtualDisplay(
-                    "RayLiminal app " + (index + 1), DisplayBridge.WIDTH, DisplayBridge.HEIGHT,
-                    160, surface, flags);
+                    "RayLiminal app " + (index + 1), width, height,
+                    height >= 1080 ? 240 : 160, surface, flags);
             if (created == null) throw new IllegalStateException("Android did not create the display.");
             displays.put(index, created);
+            sizes.put(index, new android.util.Size(width, height));
             return created.getDisplay().getDisplayId();
         } finally {
             Binder.restoreCallingIdentity(token);
@@ -62,6 +68,7 @@ public final class PanelService extends IPanelService.Stub {
         try {
             panel.release();
             displays.remove(index);
+            sizes.remove(index);
         } finally {
             Binder.restoreCallingIdentity(token);
         }
@@ -90,7 +97,8 @@ public final class PanelService extends IPanelService.Stub {
     @Override public synchronized String touch(int index, int displayId, int x, int y, int endX, int endY, int duration) {
         enforceCaller();
         display(index, displayId);
-        if (!inside(x, y) || !inside(endX, endY)) return "Touch is outside the virtual display.";
+        android.util.Size size = sizes.get(index);
+        if (!inside(x, y, size) || !inside(endX, endY, size)) return "Touch is outside the virtual display.";
         if (Math.abs(x - endX) + Math.abs(y - endY) < 4) {
             return input(displayId, "tap", Integer.toString(x), Integer.toString(y));
         }
@@ -123,8 +131,8 @@ public final class PanelService extends IPanelService.Stub {
         }
     }
 
-    private static boolean inside(int x, int y) {
-        return x >= 0 && y >= 0 && x < DisplayBridge.WIDTH && y < DisplayBridge.HEIGHT;
+    private static boolean inside(int x, int y, android.util.Size size) {
+        return x >= 0 && y >= 0 && x < size.getWidth() && y < size.getHeight();
     }
 
     private static String run(String... args) throws Exception {

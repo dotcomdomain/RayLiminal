@@ -20,12 +20,15 @@ import tempfile
 import time
 from typing import NamedTuple
 
-WIDTH, HEIGHT = 960, 540
-FPS = 30
+DEFAULT_SIZE = (1920, 1080)
+CAPTURE_SIZES = {(960, 540), (1280, 720), DEFAULT_SIZE, (2560, 1440)}
+CAPTURE_RATES = {20, 30, 60}
+FPS = 60
 FRAME_HEADER = struct.Struct("<I")
 X11_LIBRARY = "libX11.so.6"
 XTEST_LIBRARY = "libXtst.so.6"
 DESKTOP_WINDOW_ID = "rayliminal:desktop-window"
+DESKTOP_MONITOR_ID = "rayliminal:desktop-monitor"
 OPENBOX_CONFIG = """<openbox_config xmlns="http://openbox.org/3.4/rc">
   <focus><focusNew>yes</focusNew></focus>
   <desktops><number>1</number></desktops>
@@ -222,7 +225,10 @@ def recent_log(path):
 
 
 class Panel:
-    def __init__(self, x11, directory, args, desktop_profile=False):
+    def __init__(self, x11, directory, args, desktop_profile=False, size=DEFAULT_SIZE, fps=30):
+        self.size = size
+        self.fps = fps
+        self.last_frame = 0.0
         self.x11 = x11
         self.directory = directory
         self.server = self.app = self.wm = self.connection = None
@@ -239,7 +245,7 @@ class Panel:
             with (directory / "xvfb.log").open("wb") as output:
                 self.server = subprocess.Popen(
                     ["Xvfb", "-displayfd", str(write_fd), "-screen", "0",
-                     f"{WIDTH}x{HEIGHT}x24", "-nolisten", "tcp", "-auth", str(auth)],
+                     f"{size[0]}x{size[1]}x24", "-nolisten", "tcp", "-auth", str(auth)],
                     stdout=output, stderr=output, pass_fds=(write_fd,),
                 )
             os.close(write_fd)
@@ -331,16 +337,21 @@ class Panel:
                                     stdout=output, stderr=output, start_new_session=True)
 
     def frame(self):
-        image = self.x11.image(self.connection, self.root, 0, 0, WIDTH, HEIGHT, C.c_ulong(-1).value, 2)
+        now = time.monotonic()
+        if now - self.last_frame < 1 / self.fps:
+            return
+        self.last_frame = now
+        width, height = self.size
+        image = self.x11.image(self.connection, self.root, 0, 0, width, height, C.c_ulong(-1).value, 2)
         if not image:
             return
         try:
             spec = image.contents
             if (spec.bits_per_pixel, spec.byte_order, spec.red_mask, spec.green_mask, spec.blue_mask) != (
                 32, 0, 0xff0000, 0xff00, 0xff
-            ) or spec.bytes_per_line != WIDTH * 4:
+            ) or spec.bytes_per_line != width * 4:
                 raise RuntimeError("Unsupported Xvfb pixel format.")
-            raw = C.string_at(spec.data, WIDTH * HEIGHT * 4)
+            raw = C.string_at(spec.data, width * height * 4)
         finally:
             self.x11.destroy(image)
         if raw == self.previous:
@@ -348,7 +359,7 @@ class Panel:
         self.previous = raw
         rgba = bytearray(raw)
         rgba[0::4], rgba[2::4] = raw[2::4], raw[0::4]
-        rgba[3::4] = b"\xff" * (WIDTH * HEIGHT)
+        rgba[3::4] = b"\xff" * (width * height)
         self.sequence += 1
         atomic_write(self.directory / "frame.rgba", FRAME_HEADER.pack(self.sequence) + rgba)
 
@@ -454,12 +465,15 @@ class Panel:
 
 
 class DesktopCapture:
-    def __init__(self, directory, desktop_file=""):
+    def __init__(self, directory, desktop_file="", size=DEFAULT_SIZE, fps=30, monitor=False):
+        self.size = size
         self.directory = directory
         self.managed = bool(desktop_file)
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         helper = Path(__file__).with_name("desktop_window.py")
-        command = [sys.executable, str(helper), str(directory), str(WIDTH), str(HEIGHT)]
+        command = [sys.executable, str(helper), str(directory), str(size[0]), str(size[1]), "--fps", str(fps)]
+        if monitor:
+            command.append("--monitor")
         if self.managed:
             command.extend(("--interactive", "--app", desktop_file))
         with (directory / "capture.log").open("wb") as log:
@@ -515,15 +529,21 @@ def main(instance, parent):
                     index, action = request["index"], request["action"]
                     if not isinstance(index, int) or index < 0:
                         continue
+                    if action in {"launch", "open_on_desktop"}:
+                        size = tuple(request.get("size", DEFAULT_SIZE))
+                        fps = request.get("fps", 30)
+                        if size not in CAPTURE_SIZES or fps not in CAPTURE_RATES:
+                            raise ValueError("Unsupported panel capture settings.")
                     if action == "launch":
                         if index in slots:
                             raise ValueError("Stop the current panel before launching another app in it.")
                         directory = instance / f"panel-{index}"
                         if directory.exists():
                             shutil.rmtree(directory)
-                        if request["app_id"] == DESKTOP_WINDOW_ID:
-                            slots[index] = DesktopCapture(directory)
-                            last_status = display_status("Choose a desktop window in the system sharing dialog.")
+                        if request["app_id"] in (DESKTOP_WINDOW_ID, DESKTOP_MONITOR_ID):
+                            monitor = request["app_id"] == DESKTOP_MONITOR_ID
+                            slots[index] = DesktopCapture(directory, size=size, fps=fps, monitor=monitor)
+                            last_status = display_status("Choose a source in the system sharing dialog.")
                             continue
                         if not shutil.which("Xvfb"):
                             raise RuntimeError("Xvfb is required for app panels. On Debian or Ubuntu, run: sudo apt install xvfb")
@@ -539,7 +559,7 @@ def main(instance, parent):
                             continue
                         if x11 is None:
                             x11 = X11()
-                        slots[index] = Panel(x11, directory, args, desktop_profile=app.desktop_profile)
+                        slots[index] = Panel(x11, directory, args, desktop_profile=app.desktop_profile, size=size, fps=fps)
                         last_status = display_status("Panel %d running on %s.", index + 1, slots[index].display)
                     elif action == "open_on_desktop":
                         app = desktop_apps().get(request["app_id"])
@@ -568,7 +588,7 @@ def main(instance, parent):
                                     [sys.executable, str(helper), "--release-shortcut", str(instance)],
                                     stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                                 )
-                        slots[index] = DesktopCapture(directory, app.desktop_file)
+                        slots[index] = DesktopCapture(directory, app.desktop_file, size, fps)
                         last_status = display_status("Opening %s. Approve pointer access if KDE asks.", app.name)
                     elif action == "stop" and index in slots:
                         slots.pop(index).close()
@@ -579,6 +599,11 @@ def main(instance, parent):
                         if isinstance(slot, DesktopCapture) and slot.managed:
                             data = {"id": request["window_id"], "token": request["token"]}
                             atomic_write(slot.directory / "window-choice.json", json.dumps(data).encode())
+                    elif action in {"portal_pointer", "portal_key"}:
+                        slot = slots.get(index)
+                        if isinstance(slot, DesktopCapture) and slot.managed and slot.ready:
+                            filename = path.with_suffix(".input").name
+                            atomic_write(slot.directory / filename, json.dumps(request).encode())
                     elif not isinstance(slots.get(index), Panel):
                         continue
                     elif action == "gesture":
@@ -620,6 +645,7 @@ def main(instance, parent):
                     (panel.directory / "frame.rgba").unlink(missing_ok=True)
                     last_status = failure
             state = json.dumps({**last_status, "panels": sorted(slots),
+                                "sizes": {i: panel.size for i, panel in slots.items()},
                                 "desktop_windows": sorted(i for i, panel in slots.items()
                                                           if isinstance(panel, DesktopCapture) and not panel.managed),
                                 "desktop_monitors": sorted(i for i, panel in slots.items()

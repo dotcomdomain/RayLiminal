@@ -2,7 +2,7 @@ package io.github.rikkachunibyo.rayliminal;
 import android.view.Surface;
 
 interface IPanelService {
-    int createPanel(int index, in Surface surface) = 1;
+    int createPanel(int index, in Surface surface, int width, int height) = 1;
     void releasePanel(int index, int displayId) = 2;
     String launch(int index, int displayId, String packageName) = 3;
     String touch(int index, int displayId, int x, int y, int endX, int endY, int duration) = 4;

@@ -38,8 +38,8 @@ import android.content.pm.ResolveInfo;
 import rikka.shizuku.Shizuku;
 
 public final class DisplayBridge {
-    public static final int WIDTH = 640;
-    public static final int HEIGHT = 360;
+    public static final int WIDTH = 1920;
+    public static final int HEIGHT = 1080;
     private final Activity activity;
     private final DisplayManager manager;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -84,6 +84,10 @@ public final class DisplayBridge {
     private Presentation presentation;
 
     private static final class Slot {
+        int width = WIDTH;
+        int height = HEIGHT;
+        int fps = 30;
+        long lastFrame;
         final AtomicReference<byte[]> frame = new AtomicReference<>();
         ImageReader reader;
         VirtualDisplay display;
@@ -96,7 +100,7 @@ public final class DisplayBridge {
         this.activity = activity;
         manager = (DisplayManager) activity.getSystemService(Context.DISPLAY_SERVICE);
         serviceArgs = new Shizuku.UserServiceArgs(new ComponentName(activity, PanelService.class))
-                .tag("rayliminal-panels").processNameSuffix("panel-service").version(4).daemon(false);
+                .tag("rayliminal-panels").processNameSuffix("panel-service").version(5).daemon(false);
         Shizuku.addRequestPermissionResultListener(permission);
     }
 
@@ -304,7 +308,7 @@ public final class DisplayBridge {
         }
     }
 
-    public void launchApp(int index, String packageName) {
+    public void launchApp(int index, String packageName, int width, int height, int fps) {
         ui.post(() -> {
             IPanelService host = helper;
             if (host == null) {
@@ -317,7 +321,10 @@ public final class DisplayBridge {
             Slot next = previous.owner == host ? previous : new Slot();
             if (next != previous) {
                 next.owner = host;
-                next.reader = ImageReader.newInstance(WIDTH, HEIGHT, PixelFormat.RGBA_8888, 2);
+                next.width = width;
+                next.height = height;
+                next.fps = fps;
+                next.reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2);
                 next.reader.setOnImageAvailableListener(reader -> readFrame(next, reader), ui);
             }
             pending.add(index);
@@ -325,7 +332,7 @@ public final class DisplayBridge {
             calls.execute(() -> {
                 String failure;
                 try {
-                    if (next != previous) next.displayId = host.createPanel(index, next.reader.getSurface());
+                    if (next != previous) next.displayId = host.createPanel(index, next.reader.getSurface(), next.width, next.height);
                     failure = host.launch(index, next.displayId, packageName);
                 } catch (Exception error) {
                     failure = describe(error);
@@ -405,6 +412,11 @@ public final class DisplayBridge {
         return error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
     }
 
+    public int[] panelSize(int index) {
+        Slot slot = slots.get(index);
+        return slot == null ? new int[0] : new int[] {slot.width, slot.height};
+    }
+
     public byte[] pollPanelFrame(int index) {
         Slot slot = slots.get(index);
         return slot == null ? null : slot.frame.getAndSet(null);
@@ -474,10 +486,13 @@ public final class DisplayBridge {
             ByteBuffer source = plane.getBuffer();
             int start = source.position();
             int stride = plane.getRowStride();
-            int line = WIDTH * 4;
-            if ((long) start + (HEIGHT - 1L) * stride + line > source.limit()) return;
-            byte[] pixels = new byte[line * HEIGHT];
-            for (int row = 0; row < HEIGHT; row++) {
+            long now = System.nanoTime();
+            if (now - slot.lastFrame < 1_000_000_000L / slot.fps) return;
+            slot.lastFrame = now;
+            int line = slot.width * 4;
+            if ((long) start + (slot.height - 1L) * stride + line > source.limit()) return;
+            byte[] pixels = new byte[line * slot.height];
+            for (int row = 0; row < slot.height; row++) {
                 source.position(start + row * stride);
                 source.get(pixels, row * line, line);
             }

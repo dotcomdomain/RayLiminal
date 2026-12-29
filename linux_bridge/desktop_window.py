@@ -18,9 +18,11 @@ SCREENCAST = "org.freedesktop.portal.ScreenCast"
 REMOTE_DESKTOP = "org.freedesktop.portal.RemoteDesktop"
 REQUEST = "org.freedesktop.portal.Request"
 SESSION = "org.freedesktop.portal.Session"
+MONITOR_SOURCE = 1
 WINDOW_SOURCE = 2
 VIRTUAL_SOURCE = 4
 POINTER_DEVICE = 2
+KEYBOARD_DEVICE = 1
 CURSOR_EMBEDDED = 2
 FRAME_HEADER = struct.Struct("<I")
 
@@ -44,11 +46,14 @@ def load_runtime():
 
 
 class ScreenCast:
-    def __init__(self, gio, glib, interactive=False):
+    def __init__(self, gio, glib, interactive=False, monitor=False):
         self.gio, self.glib = gio, glib
         self.bus = gio.bus_get_sync(gio.BusType.SESSION, None)
         self.session = None
+        self.stream_size = None
+        self.devices = 0
         self.interactive = interactive
+        self.source = VIRTUAL_SOURCE if interactive else MONITOR_SOURCE if monitor else WINDOW_SOURCE
         self.closed_subscription = None
         self.closed = False
         self.cancelled = False
@@ -127,7 +132,7 @@ class ScreenCast:
                 raise
             raise RuntimeError("Window sharing is unavailable. On Kubuntu, log into Plasma (Wayland) "
                                "with xdg-desktop-portal-kde installed.") from error
-        source = VIRTUAL_SOURCE if self.interactive else WINDOW_SOURCE
+        source = self.source
         if not properties.get("AvailableSourceTypes", 0) & source:
             raise RuntimeError("The desktop portal does not offer the requested source. On Kubuntu, use Plasma (Wayland).")
         interface = REMOTE_DESKTOP if self.interactive else SCREENCAST
@@ -140,18 +145,20 @@ class ScreenCast:
         )
         if self.interactive:
             self.request(REMOTE_DESKTOP, "SelectDevices", "(oa{sv})", (self.session,),
-                         {"types": variant("u", POINTER_DEVICE)})
+                         {"types": variant("u", POINTER_DEVICE | KEYBOARD_DEVICE)})
         selection = {"types": variant("u", source), "multiple": variant("b", False)}
         if not self.interactive and properties.get("AvailableCursorModes", 0) & CURSOR_EMBEDDED:
             selection["cursor_mode"] = variant("u", CURSOR_EMBEDDED)
         self.request(SCREENCAST, "SelectSources", "(oa{sv})", (self.session,), selection)
         result = self.request(interface, "Start", "(osa{sv})", (self.session, ""), {})
         streams = result.get("streams", [])
-        default_source = None if self.interactive else WINDOW_SOURCE
+        default_source = None if self.interactive else source
         if len(streams) != 1 or streams[0][1].get("source_type", default_source) != source:
             raise RuntimeError("The desktop portal did not return the requested window or virtual monitor.")
+        self.devices = result.get("devices", 0)
+        self.stream_size = streams[0][1].get("logical_size", streams[0][1].get("size"))
         if self.interactive:
-            if not result.get("devices", 0) & POINTER_DEVICE:
+            if not self.devices & POINTER_DEVICE:
                 raise RuntimeError("Pointer access was not granted for the virtual monitor.")
         reply, fds = self.bus.call_with_unix_fd_list_sync(
             BUS_NAME, OBJECT, SCREENCAST, "OpenPipeWireRemote",
@@ -159,6 +166,30 @@ class ScreenCast:
             self.gio.DBusCallFlags.NONE, 5000, None, None,
         )
         return streams[0][0], fds.get(reply.unpack()[0])
+
+    def forward_input(self, node, capture_size, request):
+        variant = self.glib.Variant
+        args = (self.session, {})
+        if request["action"] == "portal_key":
+            if not self.devices & KEYBOARD_DEVICE:
+                return
+            keysym = int(request["keysym"])
+            for state in (1, 0):
+                self.call(REMOTE_DESKTOP, "NotifyKeyboardKeysym", variant("(oa{sv}iu)", (*args, keysym, state)))
+            return
+        width, height = self.stream_size or capture_size
+        x, y = request["xy"]
+        self.call(REMOTE_DESKTOP, "NotifyPointerMotionAbsolute",
+                  variant("(oa{sv}udd)", (*args, node, x * width, y * height)))
+        button = int(request["button"])
+        pressed = bool(request["pressed"])
+        if button in (1, 2, 3):
+            linux_button = {1: 272, 2: 273, 3: 274}[button]
+            self.call(REMOTE_DESKTOP, "NotifyPointerButton",
+                      variant("(oa{sv}iu)", (*args, linux_button, int(pressed))))
+        elif button in (4, 5) and pressed:
+            self.call(REMOTE_DESKTOP, "NotifyPointerAxisDiscrete",
+                      variant("(oa{sv}ui)", (*args, 0, -1 if button == 4 else 1)))
 
     def on_closed(self, *_args):
         self.closed = True
@@ -177,16 +208,16 @@ class ScreenCast:
                 pass
 
 
-def frame_pipeline(gst, source, width, height):
+def frame_pipeline(gst, source, width, height, fps=30):
     pipeline = gst.parse_launch(
-        f"{source} ! videorate drop-only=true max-rate=30 ! videoconvert ! videoscale add-borders=true ! "
+        f"{source} ! videorate drop-only=true max-rate={fps} ! videoconvert ! videoscale add-borders=true ! "
         f"video/x-raw,format=RGBA,width={width},height={height},pixel-aspect-ratio=1/1 ! "
         "appsink name=frames max-buffers=1 drop=true sync=false"
     )
     return pipeline, pipeline.get_by_name("frames")
 
 
-def capture(portal, gst, directory, width, height, app_path=None):
+def capture(portal, gst, directory, width, height, app_path=None, fps=30):
     workspace = None
     if app_path:
         from kwin_workspace import Workspace
@@ -197,7 +228,7 @@ def capture(portal, gst, directory, width, height, app_path=None):
     pipeline = None
     try:
         pipeline, sink = frame_pipeline(
-            gst, f"pipewiresrc fd={fd} path={node} ! video/x-raw", width, height,
+            gst, f"pipewiresrc fd={fd} path={node} ! video/x-raw", width, height, fps,
         )
         if pipeline.set_state(gst.State.PLAYING) == gst.StateChangeReturn.FAILURE:
             raise RuntimeError("Could not start the PipeWire window stream.")
@@ -237,6 +268,14 @@ def capture(portal, gst, directory, width, height, app_path=None):
                 pending_status = app_status.with_suffix(".tmp")
                 pending_status.write_text(json.dumps(message))
                 pending_status.replace(app_status)
+            if workspace:
+                for path in sorted(directory.glob("*.input")):
+                    try:
+                        portal.forward_input(node, (width, height), json.loads(path.read_text()))
+                    except portal.glib.Error as error:
+                        print(f"Desktop input failed: {error}", file=sys.stderr)
+                    finally:
+                        path.unlink(missing_ok=True)
             sample = sink.emit("try-pull-sample", 50 * gst.MSECOND)
             if not sample:
                 if sequence == 0 and time.monotonic() >= first_frame_deadline:
@@ -295,6 +334,8 @@ def main():
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--check-json", action="store_true")
     parser.add_argument("--interactive", action="store_true")
+    parser.add_argument("--monitor", action="store_true")
+    parser.add_argument("--fps", type=int, choices=(20, 30, 60), default=30)
     parser.add_argument("--release-shortcut", type=Path)
     parser.add_argument("--app", metavar="DESKTOP_FILE")
     parser.add_argument("directory", nargs="?", type=Path)
@@ -312,8 +353,8 @@ def main():
         elif not args.check:
             if args.directory is None or not args.width or not args.height:
                 parser.error("directory, width and height are required")
-            portal = ScreenCast(gio, glib, args.interactive)
-            capture(portal, gst, args.directory, args.width, args.height, args.app)
+            portal = ScreenCast(gio, glib, args.interactive, args.monitor)
+            capture(portal, gst, args.directory, args.width, args.height, args.app, args.fps)
     except Exception as error:
         if args.check_json:
             print(json.dumps([str(error)]))

@@ -1,13 +1,16 @@
 extends "res://displays/display_panels.gd"
 
 const Workspace = preload("res://spatial/spatial_workspace.gd")
-const PANEL_SIZE := Vector2i(960, 540)
 const SpatialOutput = preload("res://displays/spatial_output.gd")
 const HELPER := "res://linux_bridge/panel_host.py"
 const WINDOW_HELPER := "res://linux_bridge/desktop_window.py"
 const KWIN_HELPER := "res://linux_bridge/kwin_workspace.py"
 const SETUP_HELPER := "res://linux_bridge/setup-linux.sh"
 const DESKTOP_WINDOW := "rayliminal:desktop-window"
+const DESKTOP_MONITOR := "rayliminal:desktop-monitor"
+var panel_sizes: Dictionary = {}
+var presented_resolution := Vector2i.ZERO
+var presented_screen_count := 0
 
 var menu := ColorRect.new()
 var status := Label.new()
@@ -81,6 +84,7 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 	contents.add_child(output)
 	add_button(output, "Present 3D scene", _present)
 	add_button(output, "Stop output", spatial_output.stop)
+	spatial_output.stopped.connect(func() -> void: remember_output("linux", null))
 	spatial_output.title = "RayLiminal Spatial Output"
 	spatial_output.visible = false
 	spatial_output.force_native = true
@@ -103,6 +107,7 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 	setup_timer.wait_time = 0.3
 	setup_timer.autostart = true
 	setup_timer.timeout.connect(_poll_setup)
+	setup_timer.timeout.connect(_restore_output)
 	add_child(setup_timer)
 	setup_notice.hide()
 	contents.add_child(setup_notice)
@@ -242,7 +247,42 @@ func _present() -> void:
 	if target < 0 or target >= DisplayServer.get_screen_count():
 		return
 	menu.hide()
+	var resolution := DisplayServer.screen_get_size(target)
+	if target != get_window().current_screen:
+		remember_output("linux", {"size": resolution, "index": target})
+	_present_screen(target)
+
+
+func _present_screen(target: int) -> void:
+	presented_resolution = DisplayServer.screen_get_size(target)
+	presented_screen_count = DisplayServer.get_screen_count()
 	spatial_output.present(preview, target)
+	output_started.emit()
+
+
+func _restore_output() -> void:
+	if DisplayServer.get_name() == "headless" or menu.visible:
+		return
+	var target: Variant = preferred_output("linux")
+	if not target is Dictionary:
+		return
+	var count := DisplayServer.get_screen_count()
+	var candidates: Array[int] = []
+	var primary := get_window().current_screen
+	for screen in range(count):
+		if screen != primary and DisplayServer.screen_get_size(screen) == target.get("size"):
+			candidates.append(screen)
+	if spatial_output.visible:
+		if count < presented_screen_count and (spatial_output.current_screen not in candidates
+				or DisplayServer.screen_get_size(spatial_output.current_screen) != presented_resolution):
+			spatial_output.stop(false)
+		else:
+			presented_screen_count = count
+			return
+	if candidates.size() == 1:
+		_present_screen(candidates[0])
+	elif int(target.get("index", -1)) in candidates:
+		_present_screen(int(target["index"]))
 
 
 func _ensure_backend() -> bool:
@@ -289,9 +329,10 @@ func _command(action: String, index: int, values: Dictionary = {}) -> void:
 
 func app_entries() -> Array:
 	var entries: Variant = _query_helper(FileAccess.get_file_as_string(HELPER), "--apps")
-	var choices: Array = []
-	if not managed_desktop:
-		choices.append({"id": DESKTOP_WINDOW, "label": tr("Attach desktop window")})
+	var choices: Array = [
+		{"id": DESKTOP_WINDOW, "label": tr("Share desktop window")},
+		{"id": DESKTOP_MONITOR, "label": tr("Share entire monitor")},
+	]
 	if entries is Array:
 		for entry: Dictionary in entries:
 			if not managed_desktop or not str(entry["id"]).begins_with("desktop-profile:"):
@@ -302,13 +343,16 @@ func app_entries() -> Array:
 func launch_app_panel(id: int, app: String) -> void:
 	if id < 0:
 		return
-	if managed_desktop:
+	var capture := {"app_id": app, "size": [capture_size.x, capture_size.y], "fps": capture_rate}
+	if app in [DESKTOP_WINDOW, DESKTOP_MONITOR]:
+		_command("launch", id, capture)
+	elif managed_desktop:
 		if not missing_dependencies.is_empty() or not dependency_problem.is_empty():
 			status.text = "Install Linux support from the Displays settings first."
 			return
-		_command("open_on_desktop", id, {"app_id": app})
-	elif app == DESKTOP_WINDOW or pid > 0 or _check_dependencies():
-		_command("launch", id, {"app_id": app})
+		_command("open_on_desktop", id, capture)
+	elif pid > 0 or _check_dependencies():
+		_command("launch", id, capture)
 
 
 func stop_app_panel(id: int) -> void:
@@ -330,20 +374,24 @@ func send_gesture(start: Vector3, finish: Vector3, duration: int) -> void:
 		return
 	if index not in active or index in desktop_windows:
 		return
-	var from := panel_pixel(start, PANEL_SIZE)
-	var to := panel_pixel(finish, PANEL_SIZE)
+	var resolution := _panel_size(index)
+	var from := panel_pixel(start, resolution)
+	var to := panel_pixel(finish, resolution)
 	_command("gesture", index, {"start": [from.x, from.y], "end": [to.x, to.y], "duration": duration})
 
 
 func pointer_input(hit: Vector3, button: int, pressed: bool) -> void:
 	var index := int(hit.z)
 	if index in desktop_monitors:
+		if vr_input:
+			_command("portal_pointer", index, {"xy": [hit.x, hit.y], "button": button, "pressed": pressed})
+			return
 		if not native_pointer_active and button == MOUSE_BUTTON_LEFT and not pressed:
 			status.text = "Enable RayLiminal Spatial Pointer in KDE Desktop Effects."
 		return
 	if index not in active or index in desktop_windows or button < 0 or button > 5:
 		return
-	var pixel := panel_pixel(hit, PANEL_SIZE)
+	var pixel := panel_pixel(hit, _panel_size(index))
 	var x11_button := button
 	if button == MOUSE_BUTTON_RIGHT:
 		x11_button = 3
@@ -354,6 +402,13 @@ func pointer_input(hit: Vector3, button: int, pressed: bool) -> void:
 
 func send_key(event: InputEventKey, _from_output := false) -> bool:
 	var index: int = panel_index.call()
+	if vr_input and index in desktop_monitors and not (event.ctrl_pressed or event.alt_pressed or event.meta_pressed):
+		var value: int = {KEY_BACKSPACE: 0xff08, KEY_TAB: 0xff09, KEY_ENTER: 0xff0d,
+			KEY_ESCAPE: 0xff1b, KEY_LEFT: 0xff51, KEY_UP: 0xff52, KEY_RIGHT: 0xff53,
+			KEY_DOWN: 0xff54, KEY_DELETE: 0xffff}.get(event.keycode, event.unicode)
+		if value > 0:
+			_command("portal_key", index, {"keysym": value})
+			return true
 	if index not in active or index in desktop_windows or index in desktop_monitors or event.ctrl_pressed or event.alt_pressed or event.meta_pressed:
 		return false
 	var key: String = {
@@ -377,6 +432,7 @@ func _process(_delta: float) -> void:
 		if not content.is_empty():
 			state = JSON.parse_string(content)
 	if state is Dictionary:
+		panel_sizes = state.get("sizes", {})
 		var next: Array = state.get("panels", []).map(func(id: Variant) -> int: return int(id))
 		desktop_windows = state.get("desktop_windows", []).map(func(id: Variant) -> int: return int(id))
 		desktop_monitors = state.get("desktop_monitors", []).map(func(id: Variant) -> int: return int(id))
@@ -392,16 +448,27 @@ func _process(_delta: float) -> void:
 		if status.text != message:
 			status.text = message
 	for index: int in active:
+		var resolution := _panel_size(index)
+		var pixel_bytes := resolution.x * resolution.y * 4
 		var file := FileAccess.open(instance_dir.path_join("panel-%d/frame.rgba" % index), FileAccess.READ)
-		if file == null or file.get_length() != 4 + PANEL_SIZE.x * PANEL_SIZE.y * 4:
+		if file == null or file.get_length() != 4 + pixel_bytes:
 			continue
 		var serial := file.get_32()
 		if serial != frame_ids.get(index, 0):
 			frame_ids[index] = serial
-			upload_frame(index, file.get_buffer(PANEL_SIZE.x * PANEL_SIZE.y * 4), PANEL_SIZE)
+			upload_frame(index, file.get_buffer(pixel_bytes), resolution)
 	if pid > 0 and not OS.is_process_running(pid):
 		_clear_backend()
 		status.text = "The Linux display worker stopped. Open an app to restart it."
+
+
+func _panel_size(index: int) -> Vector2i:
+	var dimensions: Array = panel_sizes.get(str(index), [])
+	if dimensions.size() == 2:
+		var resolution := Vector2i(int(dimensions[0]), int(dimensions[1]))
+		if resolution in CAPTURE_SIZES:
+			return resolution
+	return capture_size
 
 
 func _clear_backend() -> void:
@@ -409,6 +476,7 @@ func _clear_backend() -> void:
 		restore_texture(index)
 	active.clear()
 	frame_ids.clear()
+	panel_sizes.clear()
 	desktop_windows.clear()
 	desktop_monitors.clear()
 	pid = -1

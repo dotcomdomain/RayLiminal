@@ -1,7 +1,9 @@
 extends Control
 ## Input and on-screen controls for a presented workspace.
 
-const BUTTONS := ["App", "Layout", "Open app", "Close app", "Add panel", "Delete panel", "Recenter", "Panel %d", "Panel tools"]
+const BUTTONS := ["App", "Layout", "Open app", "Close window", "Recenter", "Next window", "Window tools"]
+const Workspace = preload("res://spatial/spatial_workspace.gd")
+const KEY_ROWS := ["1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"]
 const MINT := Color("#36ecc7")
 const INK := Color("#0d151e")
 const TEXT := Color("#e8edf2")
@@ -17,6 +19,11 @@ var window_choice: Dictionary = {}
 var handled_choice := ""
 var first_app := 0
 var buttons: Array[Rect2] = []
+var title_bars: Array[Dictionary] = []
+var chrome_drag := ""
+var vr_controls := false
+var keyboard_visible := false
+var keyboard_keys: Array[Dictionary] = []
 var app_rows: Array[Rect2] = []
 var dragging := 0
 var start_hit := Vector3(0, 0, -1)
@@ -79,7 +86,7 @@ func set_cursor(point: Vector2) -> void:
 	if looking:
 		adapter.look_requested.emit(delta * 0.22)
 	elif dragging != 0 and captured_id in adapter.panel_ids:
-		if arranging:
+		if arranging or not chrome_drag.is_empty():
 			_adjust_panel(adapter.panel_ids.find(captured_id), delta)
 		else:
 			var hit: Vector3 = adapter.workspace.panel_coordinates(cursor, camera, adapter.panel_ids.find(captured_id))
@@ -115,7 +122,7 @@ func handle_event(event: InputEvent) -> bool:
 		if not event.echo and event.keycode == KEY_F2:
 			toggle_mode()
 		elif not event.echo and event.keycode == KEY_F3:
-			fire_action(6)
+			fire_action(4)
 		elif event.keycode == KEY_ESCAPE and show_apps:
 			if window_choice.is_empty():
 				show_apps = false
@@ -145,26 +152,39 @@ func click(button: int, pressed: bool) -> void:
 		if button == MOUSE_BUTTON_LEFT:
 			looking = false
 		if dragging == button:
-			cancel_drag()
+			if not arranging and chrome_drag.is_empty() and last_hit.z >= 0:
+				adapter.finish_output_gesture(start_hit, last_hit, button, Time.get_ticks_msec() - pressed_at)
+			dragging = 0
+			captured_id = -1
+			chrome_drag = ""
 		return
 	if dragging != 0 or button not in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
 		return
 	if button == MOUSE_BUTTON_LEFT and _button_at() >= 0:
 		fire_action(_button_at())
 		return
+	if keyboard_visible and button == MOUSE_BUTTON_LEFT:
+		for key in keyboard_keys:
+			if key["rect"].has_point(cursor):
+				_type_key(key["label"])
+				return
 	if show_apps:
 		if button == MOUSE_BUTTON_LEFT:
 			for i in range(app_rows.size()):
 				if app_rows[i].has_point(cursor):
 					var id: String = entries[first_app + i]["id"]
-					if showing_tools:
+					if showing_tools and id == "keyboard":
+						keyboard_visible = not keyboard_visible
+						show_apps = false
+						showing_tools = false
+					elif showing_tools:
 						var option: Dictionary = entries[first_app + i]
 						var value: int = adapter.panel_ids.find(adapter.panel_index.call())
 						adapter.workspace_action.emit(id, option.get("value", value))
 						show_apps = false
 						showing_tools = false
 					elif window_choice.is_empty():
-						adapter.launch_app_panel(adapter.panel_index.call(), id)
+						adapter.open_app_requested.emit(id, str(entries[first_app + i]["label"]))
 						show_status_until = Time.get_ticks_msec() + 12000
 						show_apps = false
 					else:
@@ -172,6 +192,22 @@ func click(button: int, pressed: bool) -> void:
 					break
 		queue_redraw()
 		return
+	if button == MOUSE_BUTTON_LEFT:
+		for chrome in title_bars:
+			var index: int = chrome["index"]
+			if (chrome["close"] as Rect2).has_point(cursor):
+				adapter.workspace_action.emit("delete", index)
+				return
+			if (chrome["maximize"] as Rect2).has_point(cursor):
+				adapter.workspace_action.emit("maximize", index)
+				return
+			var resize := (chrome["resize"] as Rect2).has_point(cursor)
+			if resize or (chrome["title"] as Rect2).has_point(cursor):
+				adapter.workspace_action.emit("select", index)
+				captured_id = adapter.panel_ids[index]
+				dragging = button
+				chrome_drag = "resize" if resize else "move"
+				return
 	var hit := _hit()
 	if hit.z < 0:
 		looking = button == MOUSE_BUTTON_LEFT
@@ -190,12 +226,13 @@ func click(button: int, pressed: bool) -> void:
 
 func cancel_drag() -> void:
 	looking = false
-	if dragging != 0 and not arranging and last_hit.z >= 0:
+	if dragging != 0 and not arranging and chrome_drag.is_empty() and last_hit.z >= 0:
 		# Release a button already sent to a live pointer, without synthesizing
 		# a tap or swipe on platforms that commit gestures on completion.
 		adapter.output_pointer(last_hit, dragging, false)
 	dragging = 0
 	captured_id = -1
+	chrome_drag = ""
 
 
 func _select_window(id: String) -> void:
@@ -253,41 +290,37 @@ func fire_action(index: int) -> void:
 				first_app = 0
 		3:
 			cancel_drag()
-			adapter.stop_app_panel(id)
-			show_status_until = Time.get_ticks_msec() + 3000
-		4:
-			cancel_drag()
-			show_apps = false
-			adapter.workspace_action.emit("add", -1)
-		5:
-			cancel_drag()
-			show_apps = false
 			adapter.workspace_action.emit("delete", selected)
-		6:
+		4:
 			adapter.workspace_action.emit("recenter", -1)
-		7:
+		5:
 			cancel_drag()
 			if not adapter.panel_ids.is_empty():
 				adapter.workspace_action.emit("select", (selected + 1) % adapter.panel_ids.size())
-		8:
+		6:
 			cancel_drag()
 			show_apps = not show_apps or not showing_tools
 			showing_tools = show_apps
 			first_app = 0
 			entries = [
 				{"id": "image", "label": tr("Open image")},
-				{"id": "demo", "label": tr("Demo")},
-				{"id": "spacing", "label": tr("Increase panel spacing"), "value": 1},
-				{"id": "spacing", "label": tr("Decrease panel spacing"), "value": -1},
+				{"id": "maximize", "label": tr("Maximize or restore")},
+				{"id": "profiles", "label": tr("Workspaces")},
+				{"id": "spacing", "label": tr("Increase window spacing"), "value": 1},
+				{"id": "spacing", "label": tr("Decrease window spacing"), "value": -1},
 				{"id": "reset", "label": tr("Reset layout")},
 			]
+			if vr_controls:
+				entries.push_front({"id": "keyboard", "label": tr("Keyboard")})
 	queue_redraw()
 
 
 func _adjust_panel(index: int, delta: Vector2) -> void:
 	var values: PackedFloat32Array = adapter.workspace.layouts[index].duplicate()
 	var motion := delta * (120.0 / maxf(size.x, 1.0))
-	if dragging == MOUSE_BUTTON_LEFT:
+	if chrome_drag == "resize":
+		values[3] *= exp((delta.x + delta.y) * 0.005)
+	elif dragging == MOUSE_BUTTON_LEFT:
 		values[0] += motion.x
 		values[1] -= motion.y
 	elif dragging == MOUSE_BUTTON_RIGHT:
@@ -322,9 +355,14 @@ func _rows() -> int:
 func _draw() -> void:
 	buttons.clear()
 	app_rows.clear()
+	title_bars.clear()
+	keyboard_keys.clear()
 	if size.x < 1 or size.y < 1:
 		return
 	var font := get_theme_default_font()
+	_draw_titles(font)
+	if keyboard_visible:
+		_draw_keyboard(font)
 	var gap := 3.0
 	var width := minf(840.0, size.x - 12.0)
 	var cell := (width - gap * (BUTTONS.size() - 1)) / BUTTONS.size()
@@ -332,12 +370,10 @@ func _draw() -> void:
 	for i in range(BUTTONS.size()):
 		var rect := Rect2(left + i * (cell + gap), size.y - 49, cell, 37)
 		buttons.append(rect)
-		var chosen := i == (1 if arranging else 0) or (show_apps and i == (8 if showing_tools else 2))
+		var chosen := i == (1 if arranging else 0) or (show_apps and i == (6 if showing_tools else 2))
 		var hover := rect.has_point(cursor) and started
 		draw_rect(rect, MINT if chosen else (INK.lightened(0.25) if hover else INK))
 		var label: String = tr(BUTTONS[i])
-		if i == 7 and is_instance_valid(adapter):
-			label = label % (adapter.panel_ids.find(adapter.panel_index.call()) + 1)
 		draw_string(font, rect.position + Vector2(0, 24), label, HORIZONTAL_ALIGNMENT_CENTER,
 			cell, clampi(int(cell / 6.0), 10, 16), INK if chosen else TEXT)
 	if show_apps:
@@ -375,3 +411,67 @@ func show_routed_cursor(point: Vector2) -> void:
 	cursor = point
 	started = true
 	queue_redraw()
+
+
+func _draw_titles(font: Font) -> void:
+	if not is_instance_valid(adapter) or not is_instance_valid(camera):
+		return
+	for i in range(adapter.panel_ids.size()):
+		var window: Node3D = adapter.workspace.panels[i]
+		if not window.visible:
+			continue
+		var top_left := window.to_global(Vector3(-Workspace.PANEL_WIDTH / 2, Workspace.PANEL_HEIGHT / 2, 0))
+		var top_right := window.to_global(Vector3(Workspace.PANEL_WIDTH / 2, Workspace.PANEL_HEIGHT / 2, 0))
+		var bottom_right := window.to_global(Vector3(Workspace.PANEL_WIDTH / 2, -Workspace.PANEL_HEIGHT / 2, 0))
+		if camera.is_position_behind(top_left) or camera.is_position_behind(top_right) or camera.is_position_behind(bottom_right):
+			continue
+		var left := camera.unproject_position(top_left)
+		var right := camera.unproject_position(top_right)
+		var corner := camera.unproject_position(bottom_right)
+		var width := right.x - left.x
+		if width < 90:
+			continue
+		var title := Rect2(left.x, minf(left.y, right.y) - 26, width, 24)
+		var close := Rect2(title.end.x - 25, title.position.y, 25, title.size.y)
+		var maximize := Rect2(close.position.x - 25, title.position.y, 25, title.size.y)
+		var resize := Rect2(corner + Vector2(2, 2), Vector2(18, 18))
+		title_bars.append({"title": title, "close": close, "maximize": maximize, "resize": resize, "index": i})
+		draw_rect(title, INK)
+		draw_string(font, title.position + Vector2(7, 17), adapter.window_title.call(adapter.panel_ids[i]),
+			HORIZONTAL_ALIGNMENT_LEFT, width - 60, 14, TEXT)
+		draw_string(font, maximize.position + Vector2(6, 17), "□", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, MINT)
+		draw_string(font, close.position + Vector2(6, 17), "×", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, TEXT)
+		draw_rect(resize, INK)
+		draw_line(resize.end - Vector2(13, 3), resize.end - Vector2(3, 13), MINT, 2)
+
+
+func _draw_keyboard(font: Font) -> void:
+	var unit := minf(size.x / 12.0, 48.0)
+	var y := size.y - 61 - unit * 5.0
+	for row: String in KEY_ROWS:
+		var x := (size.x - row.length() * unit) / 2.0
+		for letter in row:
+			_draw_key(font, letter, Rect2(x, y, unit - 2, unit - 2))
+			x += unit
+		y += unit
+	_draw_key(font, "Space", Rect2(size.x / 2 - unit * 3, y, unit * 3 - 2, unit - 2))
+	_draw_key(font, "Backspace", Rect2(size.x / 2, y, unit * 2 - 2, unit - 2))
+	_draw_key(font, "Enter", Rect2(size.x / 2 + unit * 2, y, unit * 1.5, unit - 2))
+
+
+func _draw_key(font: Font, label: String, rect: Rect2) -> void:
+	keyboard_keys.append({"label": label, "rect": rect})
+	draw_rect(rect, INK.lightened(0.25) if rect.has_point(cursor) else INK)
+	draw_string(font, rect.position + Vector2(0, rect.size.y * 0.66), label,
+		HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 15, TEXT)
+
+
+func _type_key(label: String) -> void:
+	var event := InputEventKey.new()
+	event.pressed = true
+	event.keycode = {"Space": KEY_SPACE, "Backspace": KEY_BACKSPACE, "Enter": KEY_ENTER}.get(label, KEY_NONE)
+	if label.length() == 1:
+		event.unicode = label.to_lower().unicode_at(0)
+	elif label == "Space":
+		event.unicode = 32
+	adapter.send_key(event, true)

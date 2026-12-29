@@ -8,7 +8,7 @@ var trackpad_button := Button.new()
 var trackpad_dialog := AcceptDialog.new()
 var pad := Trackpad.new()
 var output_was_active := false
-const PANEL_SIZE := Vector2i(640, 360)
+var next_output_poll := 0
 
 var java: Variant
 var menu := AcceptDialog.new()
@@ -37,7 +37,7 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 	external.add_child(displays)
 	_button(external, "Refresh", _refresh)
 	_button(contents, "Present on selected display", _present)
-	_button(contents, "Stop external output", func() -> void: java.stopOutput())
+	_button(contents, "Stop external output", _stop_output)
 	_button(contents, "Connect Shizuku", func() -> void: java.connectShizuku())
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	contents.add_child(status)
@@ -106,7 +106,7 @@ func app_entries() -> Array:
 
 func launch_app_panel(id: int, app: String) -> void:
 	if java != null and id >= 0:
-		java.launchApp(id, app)
+		java.launchApp(id, app, capture_size.x, capture_size.y, capture_rate)
 
 
 func stop_app_panel(id: int) -> void:
@@ -153,16 +153,43 @@ func _refresh() -> void:
 func _present() -> void:
 	var id := displays.get_selected_id()
 	if id >= 0:
+		remember_output("android", displays.get_item_text(displays.selected))
+		next_output_poll = Time.get_ticks_msec() + 1500
 		java.startOutput(id)
 	else:
 		_refresh()
 
 
+func is_output_active() -> bool:
+	return java != null and java.isPresenting()
+
+
+func _stop_output() -> void:
+	remember_output("android", null)
+	java.stopOutput()
+
+
+func _restore_output() -> void:
+	var preferred: Variant = preferred_output("android")
+	var now := Time.get_ticks_msec()
+	if not preferred is String or menu.visible or java.isPresenting() or now < next_output_poll:
+		return
+	next_output_poll = now + 1500
+	var candidates: Array[int] = []
+	for entry: String in java.externalDisplays():
+		var pair := entry.split(":", true, 1)
+		if pair.size() == 2 and pair[1] == preferred:
+			candidates.append(int(pair[0]))
+	if candidates.size() == 1:
+		java.startOutput(candidates[0])
+
+
 func send_gesture(start: Vector3, finish: Vector3, duration: int) -> void:
 	if java == null or not java.isAppPanel(int(start.z)):
 		return
-	var from := panel_pixel(start, PANEL_SIZE)
-	var to := panel_pixel(finish, PANEL_SIZE)
+	var resolution := _panel_size(int(start.z))
+	var from := panel_pixel(start, resolution)
+	var to := panel_pixel(finish, resolution)
 	java.panelTouch(int(start.z), from.x, from.y, to.x, to.y, duration)
 
 
@@ -180,7 +207,13 @@ func send_key(event: InputEventKey, _from_output := false) -> bool:
 	return true
 
 
+func _panel_size(id: int) -> Vector2i:
+	var dimensions: PackedInt32Array = java.panelSize(id)
+	return Vector2i(dimensions[0], dimensions[1]) if dimensions.size() == 2 else capture_size
+
+
 func _process(_delta: float) -> void:
+	_restore_output()
 	if menu.visible:
 		status.text = output_status()
 	for index: int in captured.keys():
@@ -190,15 +223,15 @@ func _process(_delta: float) -> void:
 		if not java.isPanelActive(index):
 			continue
 		var pixels: Variant = java.pollPanelFrame(index)
-		if pixels == null or pixels.size() != PANEL_SIZE.x * PANEL_SIZE.y * 4:
-			continue
-		upload_frame(index, pixels, PANEL_SIZE)
+		if pixels != null:
+			upload_frame(index, pixels, _panel_size(index))
 	var presenting: bool = java.isPresenting()
 	if presenting != output_was_active:
 		output_was_active = presenting
 		trackpad_button.visible = presenting
 		output_controls.visible = presenting
 		if presenting:
+			output_started.emit()
 			output_controls.reset_pointer.call_deferred()
 		else:
 			trackpad_dialog.hide()
@@ -206,7 +239,7 @@ func _process(_delta: float) -> void:
 		var image := preview.get_texture().get_image()
 		if image == null or image.is_empty():
 			return
-		var reduction := minf(1.0, 960.0 / maxf(image.get_width(), image.get_height()))
+		var reduction := minf(1.0, float(capture_size.x) / maxf(image.get_width(), image.get_height()))
 		var size := Vector2i(Vector2(image.get_size()) * reduction)
 		if size != image.get_size():
 			image.resize(maxi(1, size.x), maxi(1, size.y), Image.INTERPOLATE_BILINEAR)

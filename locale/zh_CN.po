@@ -593,3 +593,42 @@ msgstr "滑动以移动 · 轻触以点击 · 长按以拖动"
 
 msgid "The Linux display worker stopped. Open an app to restart it."
 msgstr "Linux 显示进程已停止。打开应用可重新启动它。"
+
+msgid "Close window"
+msgstr "关闭窗口"
+
+msgid "Next window"
+msgstr "下一个窗口"
+
+msgid "Window tools"
+msgstr "窗口工具"
+
+msgid "Maximize or restore"
+msgstr "最大化或还原"
+
+msgid "Workspaces"
+msgstr "工作区"
+
+msgid "Workspace name"
+msgstr "工作区名称"
+
+msgid "Save workspace"
+msgstr "保存工作区"
+
+msgid "Load workspace"
+msgstr "载入工作区"
+
+msgid "Share desktop window"
+msgstr "分享桌面窗口"
+
+msgid "Share entire monitor"
+msgstr "分享整个显示器"
+
+msgid "Keyboard"
+msgstr "键盘"
+
+msgid "Capture resolution for new app windows"
+msgstr "新应用窗口的捕获分辨率"
+
+msgid "Capture frame rate for new app windows"
+msgstr "新应用窗口的捕获帧率"

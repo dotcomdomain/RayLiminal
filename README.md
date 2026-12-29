@@ -14,7 +14,7 @@ Import `project.godot` in Godot 4.5 and press F6 from the main scene or F5 from 
 godot --path .
 ```
 
-Choose a display and select **Present 3D scene**. Open the workspace toolbar on that display to add or arrange panels, recenter, and use **Panel tools** to load images, set spacing, or reset the layout. The main window handles display selection, tracking, and language. Use **Motion sweep** in the main window to try simulated head rotation without glasses.
+Choose a display and select **Present 3D scene**. Open an app from the workspace toolbar to create its window. Use **Window tools** to open images, save or load named workspaces, set spacing, or reset the layout. The main window handles display selection, tracking, and language. Use **Motion sweep** in the main window to try simulated head rotation without glasses.
 
 ## Android external display
 
@@ -44,7 +44,7 @@ The effect keeps a workspace cursor, maps its position into the projected panel 
 
 ## Controls in the glasses
 
-When presenting on Linux or Android, the glasses show a toolbar for **App**, **Layout**, **Open app**, **Close app**, **Add panel**, **Delete panel**, and **Recenter**. The numbered button cycles the selected panel. **Panel tools** handles local images, demo content, spacing, and layout reset on the target display. The desktop manager handles display selection, setup, tracking, and language settings. Choose an app in the glasses to open it on the selected panel. Scroll the list to see additional apps. **Close app** keeps the panel available, while **Delete panel** removes it and keeps the remaining panels in place.
+The glasses toolbar opens apps directly into their own windows. Window title bars let you select, move, maximize, restore, or close a window. Drag the lower-right handle to resize. The desktop manager handles display selection, capture quality, setup, tracking, and language. App capture defaults to **1920 × 1080 at 30 FPS**. Resolution and frame-rate changes apply to new windows. Linux also offers **Share entire monitor** and **Share desktop window** through the system portal. These mirrored sources are view-only. A saved external output can reopen when it reconnects. Workspace profiles save app assignments and window transforms. Linux may request capture permission or ask which existing app window to use.
 
 - On Linux, move the mouse onto the glasses output. In **App** mode, clicks, scrolling, and typing go to the focused app panel. In **Layout** mode, left-drag moves a panel, right-drag rotates it, the wheel resizes it, and Shift + wheel adjusts distance. F2 switches modes and F3 recenters.
 - On Android, tap **Trackpad** on the phone after starting external output. Swipe to move the cursor and tap to click. Two-finger swipes scroll in App mode and pinches resize panels in Layout mode. Hold one finger to drag. In Layout mode, tap with two fingers to start rotating the selected panel, then tap again to release it. Use the trackpad’s text field or Back button as needed. Android and Shizuku permission prompts use the phone screen.
@@ -63,7 +63,7 @@ Protocol references include the MIT-licensed [RayNeo USB SDK](https://github.com
 
 ## Native VR mode
 
-On Linux or Windows, connect the headset to your OpenXR runtime. For WiVRn, connect to the server before starting RayLiminal. Use **Enter VR** to show the workspace in the headset while keeping the desktop controls available. In Compatibility mode, **Enter VR** asks before restarting with the Mobile renderer. Restarting restores the saved layout. Live app panels must be reopened after the restart. **Exit VR** stops headset rendering and leaves the desktop workspace open.
+On Linux or Windows, connect the headset to your OpenXR runtime. For WiVRn, connect to the server before starting RayLiminal. Use **Enter VR** to show the workspace in the headset while keeping the desktop controls available. In Compatibility mode, **Enter VR** asks before restarting with the Mobile renderer. Restarting restores the saved layout. Saved app windows are reopened as the workspace becomes available. The headset toolbar accepts desktop mouse input or a controller trigger and includes a virtual keyboard under **Window tools**. **Exit VR** stops headset rendering and leaves the desktop workspace open.
 
 From the Linux package:
 

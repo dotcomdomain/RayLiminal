@@ -20,6 +20,7 @@ var latest_pose := Quaternion.IDENTITY
 
 func _ready() -> void:
 	camera.fov = 47.0
+	camera.cull_mask &= ~(1 << 19)
 	camera.keep_aspect = Camera3D.KEEP_WIDTH
 	camera.current = true
 	add_child(camera)
@@ -31,6 +32,7 @@ func add_panel() -> void:
 	quad.size = Vector2(PANEL_WIDTH, PANEL_HEIGHT)
 	panel.mesh = quad
 	var material := StandardMaterial3D.new()
+	material.albedo_color = Color("#192332")
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 	panel.material_override = material
@@ -104,6 +106,7 @@ func _apply_layout(index: int) -> void:
 func set_panel_texture(index: int, texture: Texture2D) -> void:
 	assert(index >= 0 and index < materials.size())
 	materials[index].albedo_texture = texture
+	materials[index].albedo_color = Color.WHITE if texture != null else Color("#192332")
 
 
 # Adapters should supply a normalized Godot-space head orientation, Y up and -Z forward.
@@ -137,7 +140,7 @@ func panel_hit(pixel: Vector2, view: Camera3D = camera) -> Vector3:
 
 
 func panel_coordinates(pixel: Vector2, view: Camera3D, index: int) -> Vector3:
-	if index < 0 or index >= panels.size():
+	if index < 0 or index >= panels.size() or not panels[index].visible:
 		return Vector3(0, 0, -1)
 	var panel := panels[index]
 	var plane := Plane(panel.global_basis.z.normalized(), panel.global_position)
