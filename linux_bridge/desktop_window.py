@@ -692,6 +692,7 @@ def run_shortcuts(portal, directory, parent):
     from kwin_workspace import SHORTCUTS, Workspace
 
     workspace = Workspace(portal, directory)
+    workspace.forget_old_shortcut()
     switch = InputSwitch(workspace, directory, parent)
     def on_event(event):
         if event == "ready":

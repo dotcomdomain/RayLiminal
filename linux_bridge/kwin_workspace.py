@@ -17,6 +17,7 @@ VIRTUAL_PREFIX = "Virtual-virtual-xdp-kde-"
 SWITCH_ACTION = "RayLiminalSwitchInput"
 SWITCH_KEY = "Meta+Shift+G"
 CLOSE_KEY = "Meta+Shift+X"
+REMOVE_KEY = "Meta+Shift+Backspace"
 OUTPUTS = "send(workspace.screens.map(output => output.name));"
 WATCH_SIZE = """
 const output = workspace.screens.find(candidate => candidate.name === target.output);
@@ -53,10 +54,10 @@ registerShortcut("%s", "Switch keyboard and mouse between RayLiminal and the des
     send(findScene() && (isVirtual(output) || showsScene(output)) ? "desktop" : "glasses");
 });
 registerShortcut("RayLiminalCloseView", "Close the RayLiminal glasses view", "%s", () => send("close"));
-const ready = registerShortcut("RayLiminalReleasePointer", "Release RayLiminal pointer",
-                               "Meta+Shift+Escape", () => send("release"));
+const ready = registerShortcut("RayLiminalRemoveScreens", "Remove all RayLiminal screens", "%s",
+                               () => send("release"));
 send(ready ? "ready" : "unavailable");
-""" % (SWITCH_ACTION, SWITCH_KEY, CLOSE_KEY)
+""" % (SWITCH_ACTION, SWITCH_KEY, CLOSE_KEY, REMOVE_KEY)
 
 # Runs as long as the glasses view is open, and starts again when keyboard and mouse change sides.
 PLACE_WINDOWS = OUTPUT_KINDS + """
@@ -260,6 +261,15 @@ class Workspace:
                                capture_output=True, timeout=5)
         except (OSError, subprocess.SubprocessError):
             pass  # The window then takes the shape of the turned monitor.
+
+    def forget_old_shortcut(self):
+        """Older versions wanted Meta+Shift+Escape, which KWin 6.6 has itself, so the entry in KDE has no key."""
+        try:
+            self.call("/kglobalaccel", "org.kde.KGlobalAccel", "unregister",
+                      self.glib.Variant("(ss)", ("kwin", "RayLiminalReleasePointer")), "(b)",
+                      service="org.kde.kglobalaccel")
+        except self.glib.Error:
+            pass
 
     def outputs(self):
         return self.run(OUTPUTS)
