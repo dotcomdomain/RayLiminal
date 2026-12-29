@@ -29,6 +29,7 @@ CURSOR_EMBEDDED = 2
 FRAME_HEADER = struct.Struct("<IIIII")
 PERSIST_UNTIL_REVOKED = 2
 RESTORE_SECONDS = 3
+RECONNECT_SECONDS = 0.5
 PORTAL_SIZE = (1920, 1080)
 PERMISSION_NOTICE = ("KDE asks once if RayLiminal may control the pointer and keyboard. The question opens on "
                      "your desktop. Allow it and leave the checkbox selected.")
@@ -102,7 +103,7 @@ class ScreenCast:
         self.gio, self.glib = gio, glib
         self.bus = gio.bus_get_sync(gio.BusType.SESSION, None)
         self.session = None
-        self.stream_size = None
+        self.stream_size = self.first_size = None
         self.devices = 0
         self.interactive = interactive
         self.permission = permission
@@ -243,16 +244,20 @@ class ScreenCast:
         if len(streams) != 1 or streams[0][1].get("source_type", default_source) != source:
             raise RuntimeError("The desktop portal did not return the requested window or virtual monitor.")
         self.devices = result.get("devices", 0)
-        self.stream_size = streams[0][1].get("logical_size", streams[0][1].get("size"))
+        self.stream_size = self.first_size = streams[0][1].get("logical_size", streams[0][1].get("size"))
         if self.interactive:
             if not self.devices & POINTER_DEVICE:
                 raise RuntimeError("Pointer access was not granted for the virtual monitor.")
+        return streams[0][0]
+
+    def remote(self):
+        """Open a new connection to PipeWire for the shared stream."""
         reply, fds = self.bus.call_with_unix_fd_list_sync(
             BUS_NAME, OBJECT, SCREENCAST, "OpenPipeWireRemote",
-            variant("(oa{sv})", (self.session, {})), self.glib.VariantType.new("(h)"),
+            self.glib.Variant("(oa{sv})", (self.session, {})), self.glib.VariantType.new("(h)"),
             self.gio.DBusCallFlags.NONE, 5000, None, None,
         )
-        return streams[0][0], fds.get(reply.unpack()[0])
+        return fds.get(reply.unpack()[0])
 
     def forward_input(self, node, capture_size, request):
         variant = self.glib.Variant
@@ -269,9 +274,14 @@ class ScreenCast:
                       variant("(oa{sv}dd)", (*args, float(request["dx"]), float(request["dy"]))))
             return
         width, height = self.stream_size or capture_size
-        x, y = request["xy"]
-        self.call(REMOTE_DESKTOP, "NotifyPointerMotionAbsolute",
-                  variant("(oa{sv}udd)", (*args, node, x * width, y * height)))
+        x, y = request["xy"][0] * width, request["xy"][1] * height
+        # The portal only accepts positions inside the size that the monitor had at the start.
+        limit = self.first_size or (width, height)
+        near = min(x, limit[0] - 1), min(y, limit[1] - 1)
+        self.call(REMOTE_DESKTOP, "NotifyPointerMotionAbsolute", variant("(oa{sv}udd)", (*args, node, *near)))
+        if near != (x, y):
+            self.call(REMOTE_DESKTOP, "NotifyPointerMotion",
+                      variant("(oa{sv}dd)", (*args, x - near[0], y - near[1])))
         button = int(request["button"])
         pressed = bool(request["pressed"])
         if button in (1, 2, 3):
@@ -329,7 +339,6 @@ class VirtualMonitor:
         self.portal, self.workspace, self.output, self.chosen = portal, workspace, output, chosen
         self.pixels = None
         self.scale = 1.0
-        self.source = None
         self.requested = chosen
         self.turning = None
         self.rotated = False
@@ -346,11 +355,7 @@ class VirtualMonitor:
             if not self.has_chosen_shape():
                 return
             self.turning = None
-        size = request_size(self.chosen, self.pixels)
-        if size != self.requested:
-            self.requested = size
-            if self.source:
-                self.source(size)
+        self.requested = request_size(self.chosen, self.pixels)
 
     def has_chosen_shape(self):
         return (self.pixels[1] > self.pixels[0]) == (self.chosen[1] > self.chosen[0])
@@ -407,6 +412,61 @@ def take_request(path):
     return contents
 
 
+class Stream:
+    """The picture of a shared source.
+
+    KWin 6.6 stops sending pictures when the size of a virtual monitor changes while the stream runs.
+    A new connection to the same stream works, so make one after every change.
+    """
+
+    def __init__(self, portal, gst, node, width, height, monitor=None):
+        self.portal, self.gst, self.node, self.monitor = portal, gst, node, monitor
+        self.width, self.height = width, height
+        self.pipeline = self.fd = None
+        self.tries = 0
+        self.connect()
+
+    def connect(self):
+        self.close()
+        self.fd = self.portal.remote()
+        self.pipeline, self.sink = frame_pipeline(
+            self.gst, f"pipewiresrc fd={self.fd} path={self.node}", self.width, self.height)
+        self.source = self.pipeline.get_by_name("source")
+        self.bus = self.pipeline.get_bus()
+        self.pixels = self.monitor and self.monitor.pixels
+        self.fits = not self.monitor
+        self.started = time.monotonic()
+        if self.monitor:
+            # Older Plasma versions have one fixed size, so any other size must stay possible.
+            self.source.set_property("caps", self.gst.Caps.from_string(
+                "video/x-raw,width=%d,height=%d;video/x-raw" % self.monitor.requested))
+        if self.pipeline.set_state(self.gst.State.PLAYING) == self.gst.StateChangeReturn.FAILURE:
+            raise RuntimeError("Could not start the PipeWire window stream.")
+
+    def check(self):
+        """Connect again after the monitor changed, or if the picture still has the old shape."""
+        if not self.monitor or self.monitor.turning:
+            return
+        if self.monitor.pixels != self.pixels:
+            self.tries = 0
+            self.connect()
+        elif not self.fits and self.tries < 4 and time.monotonic() - self.started > RECONNECT_SECONDS:
+            self.tries += 1
+            self.connect()
+
+    def accept(self, picture):
+        """Whether to show this picture. One in the old shape was drawn before the change."""
+        size = self.monitor and self.monitor.pixels
+        self.fits = not size or abs(picture[0] * size[1] / (picture[1] * size[0]) - 1) < 0.01
+        return self.fits or self.tries >= 4
+
+    def close(self):
+        if self.pipeline:
+            self.pipeline.set_state(self.gst.State.NULL)
+            os.close(self.fd)
+        self.pipeline = None
+
+
 def frame_pipeline(gst, source, width, height):
     """Pass on frames as they arrive, with no more pixels than chosen."""
     pipeline = gst.parse_launch(
@@ -460,33 +520,22 @@ def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_p
         portal.report = lambda message: write_status(directory, message)
         portal.confirm = workspace.confirm
         previous_outputs = workspace.outputs()
-    node, fd = portal.open()
-    pipeline = None
+    node = portal.open()
+    stream = None
     try:
         if workspace:
             output = workspace.new_output(previous_outputs)
             (directory / "monitor-name").write_text(output)
             monitor = VirtualMonitor(portal, workspace, output, (width, height))
             monitor.prepare()
-        pipeline, sink = frame_pipeline(gst, f"pipewiresrc fd={fd} path={node}", width, height)
-        source = pipeline.get_by_name("source")
-        if monitor:
-            def ask_for(size):
-                # Older Plasma versions have one fixed size, so any other size must stay possible.
-                source.set_property("caps", gst.Caps.from_string(
-                    "video/x-raw,width=%d,height=%d;video/x-raw" % size))
-
-            ask_for(monitor.requested)
-            monitor.source = ask_for
-        if pipeline.set_state(gst.State.PLAYING) == gst.StateChangeReturn.FAILURE:
-            raise RuntimeError("Could not start the PipeWire window stream.")
-        bus = pipeline.get_bus()
+        stream = Stream(portal, gst, node, width, height, monitor)
         events = gst.MessageType.ERROR | gst.MessageType.EOS
         context = portal.glib.MainContext.default()
         sequence = 0
-        # KWin always draws the whole virtual monitor into the stream. If the stream has another shape,
+        # KWin always draws the whole virtual monitor into the stream. If the stream keeps another shape,
         # the picture arrives squeezed, and showing it in the shape of the monitor undoes that.
-        pixels = picture = shown = None
+        pixels = picture = None
+        shown = False
         first_frame_deadline = time.monotonic() + 15
         frame_path = frame_path or directory / "frame.rgba"
         pending = frame_path.with_suffix(".tmp")
@@ -498,7 +547,7 @@ def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_p
         while not portal.cancelled and not portal.closed:
             while context.pending():
                 context.iteration(False)
-            event = bus.pop_filtered(events)
+            event = stream.bus.pop_filtered(events)
             if event and event.type == gst.MessageType.ERROR:
                 error, _ = event.parse_error()
                 raise RuntimeError("Window capture failed: " + error.message)
@@ -508,6 +557,7 @@ def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_p
                 if turn_request.exists():
                     monitor.turn(take_request(turn_request)["portrait"])
                 monitor.check_turn()
+                stream.check()
             if workspace:
                 for path in sorted(directory.glob("*.input")):
                     try:
@@ -521,23 +571,25 @@ def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_p
             if wait > 0:
                 time.sleep(min(wait, 0.01))
                 continue
-            sample = sink.emit("try-pull-sample", 50 * gst.MSECOND)
+            sample = stream.sink.emit("try-pull-sample", 50 * gst.MSECOND)
             if sample:
                 pacer.accept(time.monotonic())
+                size = caps_size(sample.get_caps())
+                if (monitor and monitor.turning) or not stream.accept(size):
+                    continue
                 buffer = sample.get_buffer()
-                picture = caps_size(sample.get_caps())
+                picture = size
                 if buffer.get_size() != picture[0] * picture[1] * 4:
                     raise RuntimeError("Unexpected PipeWire window frame size.")
                 pixels = buffer.extract_dup(0, buffer.get_size())
-                shown = None
+                shown = False
             elif picture is None and time.monotonic() >= first_frame_deadline:
                 raise RuntimeError("The desktop portal approved sharing, but no window frames arrived.")
-            # A turned frame can come before KWin reports the new shape, and a still picture sends no other.
-            shape = (monitor and monitor.pixels) or picture
-            if pixels is None or shape == shown or (monitor and monitor.turning):
+            if pixels is None or shown:
                 continue
-            shown = shape
-            delivered = {"stream": caps_size(source.get_static_pad("src").get_current_caps()), "monitor": monitor and portal.stream_size}
+            shown = True
+            shape = (monitor and monitor.pixels) or picture
+            delivered = {"stream": caps_size(stream.source.get_static_pad("src").get_current_caps()), "monitor": monitor and portal.stream_size}
             if delivered != sizes:
                 sizes = delivered
                 write_json(directory / "sizes.json", sizes)
@@ -550,9 +602,8 @@ def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_p
         if monitor:
             workspace.clear(output, parent)
             monitor.close()
-        if pipeline:
-            pipeline.set_state(gst.State.NULL)
-        os.close(fd)
+        if stream:
+            stream.close()
 
 
 def key_label(keys):
@@ -576,6 +627,8 @@ class InputSwitch:
         self.serial = 0
         self.pending = None
         self.resume = ""
+        self.place = None
+        self.place_windows(True)
 
     def check(self):
         try:
@@ -593,8 +646,19 @@ class InputSwitch:
                 print(f"Switching keyboard and mouse failed: {error}", file=sys.stderr)
         return True
 
+    def place_windows(self, active):
+        """Bring the launcher and new windows into the glasses, or leave them where KDE puts them."""
+        from kwin_workspace import PLACE_WINDOWS
+
+        if self.place:
+            self.place()
+        self.place = self.workspace.start(PLACE_WINDOWS, {"pid": self.parent}, lambda _result: None,
+                                          "rayliminal-place") if active else None
+
     def apply(self, side):
         from kwin_workspace import FOCUS
+
+        self.place_windows(side == "glasses")
 
         def receive(result):
             if side == "desktop":
@@ -645,6 +709,7 @@ def run_shortcuts(portal, directory, parent):
         workspace.run(SHORTCUTS, {"pid": parent}, on_event=on_event)
     finally:
         portal.glib.source_remove(timer)
+        switch.place_windows(False)
         (directory / "release-ready").unlink(missing_ok=True)
 
 

@@ -186,7 +186,8 @@ class CaptureTests(unittest.TestCase):
     def capture(self, folder, pulled, **options):
         """Run the capture. pulled() is called for each frame it asks for and says if there is one."""
         portal = types.SimpleNamespace(cancelled=False, closed=False, stream_size=None)
-        portal.open = lambda: (5, os.open(os.devnull, os.O_RDONLY))
+        portal.open = lambda: 5
+        portal.remote = lambda: os.open(os.devnull, os.O_RDONLY)
         portal.glib = types.SimpleNamespace(Error=FakeGLib.Error, MainContext=types.SimpleNamespace(
             default=lambda: types.SimpleNamespace(pending=lambda: False)))
         buffer = types.SimpleNamespace(get_size=lambda: 32, extract_dup=lambda start, length: self.pixels)
@@ -235,7 +236,7 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(len(panel_caps), 1)
         self.assertTrue(panel_caps[0].endswith("width=2,height=1"))
 
-    def test_a_turned_frame_can_come_before_the_new_shape(self):
+    def test_a_picture_in_the_old_shape_is_not_shown_after_a_turn(self):
         turned = []
 
         class Workspace:
@@ -274,14 +275,40 @@ class CaptureTests(unittest.TestCase):
                     (folder / "turn.json").write_text('{"portrait": true}')
                 elif step == 6:
                     turned[0].report({"width": 960, "height": 1920, "scale": 1.0})
-                portal.cancelled = step == 9
-                # The first picture, and one while turning. After that the screen stays still.
-                return step in (1, 5)
+                portal.cancelled = step == 10
+                # The first picture, one while turning, one in the old shape and one in the new shape.
+                self.size = (2, 4) if step == 8 else (4, 2)
+                return step in (1, 5, 7, 8)
 
             self.capture(folder, pulled, screen=True, parent=42)
-        before, after = (1, *self.size, 1920, 960), (2, *self.size, 960, 1920)
+        before, after = (1, 4, 2, 1920, 960), (2, 2, 4, 960, 1920)
         self.assertEqual(turned[1:], [("Virtual-virtual-xdp-kde-", 42)])
-        self.assertEqual(seen, [None, *[before] * 5, *[after] * 3])
+        self.assertEqual(seen, [None, *[before] * 7, *[after] * 2])
+
+
+class StreamTests(unittest.TestCase):
+    def test_connects_again_until_the_picture_fits_the_monitor(self):
+        connections = []
+        monitor = types.SimpleNamespace(pixels=(1920, 1080), requested=(1920, 1080), turning=None)
+        with patch.object(desktop_window.Stream, "connect", lambda stream: connections.append(monitor.pixels) or
+                          stream.__dict__.update(pixels=monitor.pixels, fits=False, started=0)):
+            stream = desktop_window.Stream(None, None, 5, 1920, 1080, monitor)
+            self.assertTrue(stream.accept((1280, 720)))
+            stream.check()
+            self.assertEqual(len(connections), 1)
+            monitor.turning = 9
+            stream.check()
+            self.assertEqual(len(connections), 1)
+            monitor.turning, monitor.pixels = None, (1080, 1920)
+            stream.check()
+            self.assertEqual(connections[1:], [(1080, 1920)])
+            # A picture from before the turn is not shown. If nothing better comes, it is.
+            shown = []
+            for _ in range(6):
+                shown.append(stream.accept((1920, 1080)))
+                stream.check()
+            self.assertEqual((shown, len(connections)), ([False] * 4 + [True] * 2, 6))
+            self.assertTrue(stream.accept((1080, 1920)))
 
 
 class MonitorShapeTests(unittest.TestCase):
@@ -333,16 +360,15 @@ class MonitorShapeTests(unittest.TestCase):
 
     def test_a_change_while_running_changes_the_stream(self):
         monitor, workspace, portal = self.monitor((1920, 1080), 1920, 1080)
-        asked = []
-        monitor.source = asked.append
         workspace.resized({"width": 720, "height": 1280, "scale": 1.5})
+        self.assertEqual(monitor.requested, (1080, 1920))
         workspace.resized({"width": 1280, "height": 720, "scale": 1.5})
-        self.assertEqual(asked, [(1080, 1920), (1920, 1080)])
+        self.assertEqual(monitor.requested, (1920, 1080))
         self.assertEqual(portal.stream_size, (1280, 720))
 
     def test_a_window_turns_to_portrait_and_back(self):
         monitor, workspace, portal = self.monitor((1280, 720), 1920, 1080)
-        portal.report, monitor.source = self.fail, lambda size: None
+        portal.report = self.fail
         for portrait, rotation, size in ((True, "right", (720, 1280)), (False, "none", (1280, 720)), (True, "right", (720, 1280))):
             monitor.turn(portrait)
             self.assertEqual(workspace.rotation, rotation)
@@ -391,7 +417,14 @@ class MonitorShapeTests(unittest.TestCase):
         with patch.object(FakeGLib, "Variant", lambda signature, value: value):
             portal.forward_input(5, (1920, 1080), {
                 "action": "portal_pointer", "button": 1, "pressed": True, "xy": [0.1, 0.25]})
-        self.assertEqual(sent[0][1][-2:], (108.0, 480.0))
+            self.assertEqual(sent[0][1][-2:], (108.0, 480.0))
+            # The portal still thinks that the turned monitor is 1080 pixels high.
+            sent.clear()
+            portal.first_size = (1920, 1080)
+            portal.forward_input(5, (1920, 1080), {
+                "action": "portal_pointer", "button": 0, "pressed": False, "xy": [0.1, 0.75]})
+        self.assertEqual([(method, values[-2:]) for method, values in sent],
+                         [("NotifyPointerMotionAbsolute", (108.0, 1079)), ("NotifyPointerMotion", (0.0, 361.0))])
 
     def test_pointer_moves_between_the_screens(self):
         portal = FakePortal(None)
@@ -417,7 +450,10 @@ class InputSwitchTests(unittest.TestCase):
         started, idle = [], []
         workspace = types.SimpleNamespace(glib=types.SimpleNamespace(Error=FakeGLib.Error, idle_add=idle.append))
 
-        def start(_script, target, receive, _name):
+        def start(_script, target, receive, name):
+            if name == "rayliminal-place":
+                started.append("place")
+                return lambda: started.append("leave")
             started.append((target["side"], target["resume"], target["pid"]))
             receive({"resume": "{app}" if target["side"] == "desktop" else "", "dx": -900, "dy": 0})
             return lambda: started.append("stopped")
@@ -433,7 +469,8 @@ class InputSwitchTests(unittest.TestCase):
                 switch.check()
                 while idle:
                     idle.pop()()
-            self.assertEqual(started, [("desktop", "", 42), "stopped", ("glasses", "{app}", 42), "stopped"])
+            self.assertEqual(started, ["place", "leave", ("desktop", "", 42), "stopped",
+                                       "place", ("glasses", "{app}", 42), "stopped"])
             self.assertEqual(json.loads((directory / "pointer-move.json").read_text()), {"dx": -900, "dy": 0})
             workspace.start = unittest.mock.Mock(side_effect=RuntimeError("no KWin"))
             desktop_window.write_json(directory / "input-side.json", {"serial": 3, "side": "desktop"})

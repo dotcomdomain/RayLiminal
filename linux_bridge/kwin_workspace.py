@@ -33,10 +33,13 @@ OUTPUT_KINDS = """
 const findScene = () => workspace.windowList().find(window =>
     window.pid === target.pid && String(window.caption) === "RayLiminal Spatial Output");
 const isVirtual = output => output && output.name.startsWith("%s");
-const isNormal = output => {
+const showsScene = output => {
     const scene = findScene();
-    return output && !isVirtual(output) && !(scene && output === scene.output);
+    return output && scene && output === scene.output;
 };
+// Without glasses the view covers the only real screen. That screen is then the desktop as well.
+const isNormal = output => output && !isVirtual(output)
+    && (!showsScene(output) || workspace.screens.filter(other => !isVirtual(other)).length === 1);
 const outputUnder = ({x, y}) => workspace.screens.find(({geometry: area}) =>
     x >= area.x && x < area.x + area.width && y >= area.y && y < area.y + area.height);
 """ % VIRTUAL_PREFIX
@@ -46,19 +49,22 @@ SHORTCUTS = OUTPUT_KINDS + """
 // The mouse may still be on a normal screen because it never entered the glasses view.
 registerShortcut("%s", "Switch keyboard and mouse between RayLiminal and the desktop", "%s", () => {
     const output = outputUnder(workspace.cursorPos);
-    send(output && findScene() && !isNormal(output) ? "desktop" : "glasses");
+    send(findScene() && (isVirtual(output) || showsScene(output)) ? "desktop" : "glasses");
 });
 const ready = registerShortcut("RayLiminalReleasePointer", "Release RayLiminal pointer",
                                "Meta+Shift+Escape", () => send("release"));
 send(ready ? "ready" : "unavailable");
+""" % (SWITCH_ACTION, SWITCH_KEY)
 
+# Runs only while keyboard and mouse are in the glasses.
+PLACE_WINDOWS = OUTPUT_KINDS + """
 // Plasma opens its launcher on a screen with a panel, and new windows follow the launcher.
 // Bring both to the screen in the glasses that has the mouse, or had it before the toolbar.
 let last = "";
 const nameInUse = () => {
     const output = outputUnder(workspace.cursorPos);
-    if (!output || isNormal(output)) return "";
     if (isVirtual(output)) return output.name;
+    if (!showsScene(output)) return "";
     const other = workspace.screens.find(({name}) => name === last) || workspace.screens.find(isVirtual);
     return other ? other.name : "";
 };
@@ -76,7 +82,7 @@ workspace.windowAdded.connect(window => {
     // Plasma puts the launcher back beside its panel when its size changes.
     if (window.appletPopup) window.outputChanged.connect(move);
 });
-""" % (SWITCH_ACTION, SWITCH_KEY)
+"""
 
 # KWin itself would use the nearest output. That can be the one behind the glasses view.
 CLEAR_OUTPUT = OUTPUT_KINDS + """
@@ -97,7 +103,7 @@ let area = null;
 if (target.side === "desktop") {
     // The topmost window is the one that was used last.
     const next = [...workspace.stackingOrder].reverse().find(window =>
-        window.normalWindow && !window.minimized && isNormal(window.output)
+        window !== scene && window.normalWindow && !window.minimized && isNormal(window.output)
         && (window.onAllDesktops || window.desktops.includes(workspace.currentDesktop)));
     const screen = workspace.screens.find(isNormal);
     area = next ? next.frameGeometry : screen ? screen.geometry : null;
@@ -106,6 +112,8 @@ if (target.side === "desktop") {
     const app = workspace.windowList().find(window =>
         String(window.internalId) === target.resume && isVirtual(window.output));
     area = scene.frameGeometry;
+    // Desktop windows can lie over the view if both are on the same screen.
+    workspace.raiseWindow(scene);
     workspace.activeWindow = app || scene;
 }
 const pointer = workspace.cursorPos;
@@ -176,12 +184,16 @@ class Workspace:
                            f'"{CALLBACK}", "Report", JSON.stringify(value));\n')
                 file.write("const target = " + json.dumps(target) + ";\n")
                 file.write(script)
+            # One with this name can be left from a run that did not end normally.
+            self.call("/Scripting", SCRIPTING, "unloadScript", variant("(s)", (name,)), "(b)")
             script_id, = self.call("/Scripting", SCRIPTING, "loadScript",
                                    variant("(ss)", (str(path), name)), "(i)").unpack()
             if script_id < 0:
                 raise RuntimeError("KWin could not load RayLiminal's window script.")
             loaded = True
-            self.call(f"/Scripting/Script{script_id}", "org.kde.kwin.Script", "run")
+            # KWin numbers a script by how many are loaded, so two can get the same number, and running
+            # it by number then reaches the wrong one. This runs every script that does not run yet.
+            self.call("/Scripting", SCRIPTING, "start")
         except BaseException:
             stop()
             raise
@@ -203,8 +215,6 @@ class Workspace:
             return self.glib.SOURCE_CONTINUE
 
         name = "rayliminal-" + uuid.uuid4().hex if on_event is None else "rayliminal-pointer-release"
-        if on_event is not None:
-            self.call("/Scripting", SCRIPTING, "unloadScript", self.glib.Variant("(s)", (name,)), "(b)")
         stop = self.start(script, target, receive, name)
         timeout = None
         try:
