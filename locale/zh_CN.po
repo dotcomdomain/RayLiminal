@@ -165,9 +165,6 @@ msgstr "垂直角度 °"
 msgid "Identifying the RayNeo glasses…"
 msgstr "正在识别 RayNeo 眼镜…"
 
-msgid "Images"
-msgstr "图片"
-
 msgid "Keep rayliminal-tracking.exe beside RayLiminal.exe."
 msgstr "请将 rayliminal-tracking.exe 和 RayLiminal.exe 放在同一文件夹。"
 
@@ -195,9 +192,6 @@ msgstr "Linux 显示器"
 msgid "Live display"
 msgstr "实时画面"
 
-msgid "Local image"
-msgstr "本地图片"
-
 msgid "Looking for RayNeo glasses…"
 msgstr "正在查找 RayNeo 眼镜…"
 
@@ -212,9 +206,6 @@ msgstr "请先在此面板中打开应用。"
 
 msgid "Open app"
 msgstr "打开应用"
-
-msgid "Open image"
-msgstr "打开图片"
 
 msgid "Opening %s through Shizuku…"
 msgstr "正在通过 Shizuku 打开 %s…"
@@ -347,9 +338,6 @@ msgstr "所选外接显示器不可用。"
 
 msgid "This build does not include the Android display bridge."
 msgstr "此版本缺少 Android 显示接口。"
-
-msgid "This image could not be opened."
-msgstr "无法打开此图片。"
 
 msgid "This preview needs Shizuku started through ADB or Wireless Debugging."
 msgstr "请通过 ADB 或无线调试启动 Shizuku。"
