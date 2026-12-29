@@ -82,6 +82,7 @@ class X11:
         ptr, ulong, integer = C.c_void_p, C.c_ulong, C.c_int
         self.open = declare(xlib, "XOpenDisplay", ptr, C.c_char_p)
         self.close = declare(xlib, "XCloseDisplay", integer, ptr)
+        self.socket = declare(xlib, "XConnectionNumber", integer, ptr)
         self.root = declare(xlib, "XDefaultRootWindow", ulong, ptr)
         self.image = declare(xlib, "XGetImage", C.POINTER(XImage), ptr, ulong,
                              integer, integer, C.c_uint, C.c_uint, ulong, integer)
@@ -441,7 +442,12 @@ class Panel:
             if self.server.poll() is None:
                 self.quit_desktop_firefox()
         if self.connection:
-            self.x11.close(self.connection)
+            if self.server.poll() is None:
+                self.x11.close(self.connection)
+            else:
+                # XCloseDisplay talks to the server. Xlib ends this whole process, and with it
+                # every other panel, when that server is gone.
+                os.close(self.x11.socket(self.connection))
             self.connection = None
         for child in (self.app, self.wm, self.server):
             if child is None:
@@ -502,6 +508,7 @@ def main(instance, parent):
     instance.chmod(0o700)
     x11 = None
     slots = {}
+    failed = set()
     last_status = display_status("Linux display backend ready.")
     quitting = False
     release_helper = None
@@ -524,6 +531,7 @@ def main(instance, parent):
                         (slot.directory / "frame.rgba").unlink(missing_ok=True)
                 last_status = display_status("Pointer released. Desktop apps are still open.")
             for path in sorted(instance.glob("*.request")):
+                index = action = None
                 try:
                     request = json.loads(path.read_text())
                     index, action = request["index"], request["action"]
@@ -616,6 +624,8 @@ def main(instance, parent):
                     last_status = display_status(str(error))
                 finally:
                     path.unlink(missing_ok=True)
+                    if isinstance(index, int) and action in {"launch", "open_on_desktop"}:
+                        (failed.discard if index in slots else failed.add)(index)
             for index, panel in list(slots.items()):
                 failure = None
                 try:
@@ -640,6 +650,7 @@ def main(instance, parent):
                 except (OSError, RuntimeError) as error:
                     failure = display_status(str(error))
                 if failure is not None:
+                    failed.add(index)
                     panel.close()
                     del slots[index]
                     (panel.directory / "frame.rgba").unlink(missing_ok=True)
@@ -649,7 +660,8 @@ def main(instance, parent):
                                 "desktop_windows": sorted(i for i, panel in slots.items()
                                                           if isinstance(panel, DesktopCapture) and not panel.managed),
                                 "desktop_monitors": sorted(i for i, panel in slots.items()
-                                                           if isinstance(panel, DesktopCapture) and panel.managed and panel.ready)}).encode()
+                                                           if isinstance(panel, DesktopCapture) and panel.managed and panel.ready),
+                                "failed": sorted(failed)}).encode()
             status = instance / "status.json"
             if not status.exists() or status.read_bytes() != state:
                 atomic_write(status, state)
@@ -667,9 +679,24 @@ def main(instance, parent):
         shutil.rmtree(instance, ignore_errors=True)
 
 
+def has_ended(child):
+    """A launcher may exit successfully and leave the app running in its process group."""
+    status = child.poll()
+    if status != 0:
+        return status is not None
+    try:
+        os.killpg(child.pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        pass
+    return False
+
+
 def update_app_panel(index, panel):
     children = ((panel.server, "xvfb.log"), (panel.wm, "wm.log"), (panel.app, "app.log"))
-    failed_log = next((name for child, name in children if child.poll() is not None), None)
+    failed_log = next((name for child, name in children
+                       if (has_ended(child) if child is panel.app else child.poll() is not None)), None)
     if failed_log is None:
         panel.frame()
         return None

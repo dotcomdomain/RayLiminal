@@ -87,7 +87,9 @@ func _ready() -> void:
 	brand.add_child(heading)
 
 	scene.size = Vector2i(1280, 720)
-	scene.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	# Only Android shows this image. Elsewhere the output window has its own camera.
+	scene.render_target_update_mode = (SubViewport.UPDATE_ALWAYS if test_mode or OS.get_name() == "Android"
+		else SubViewport.UPDATE_DISABLED)
 	add_child(scene)
 	scene.add_child(workspace)
 	match OS.get_name():
@@ -264,7 +266,11 @@ func _panel_id(index: int) -> int:
 
 func _workspace_action(action: String, index: int) -> void:
 	match action:
-		"select": selected = index
+		"select":
+			# The other windows are hidden while one is maximized. Bring them back first.
+			if _panel_id(index) != zoomed_id:
+				_restore_zoom()
+			selected = index
 		"delete": _delete_panel(index)
 		"edit": save_timer.start()
 		"recenter": _recenter()
@@ -285,6 +291,8 @@ func _delete_panel(index: int) -> void:
 	panel_ids.remove_at(index)
 	window_sources.remove_at(index)
 	restore_ids.erase(id)
+	if restoring_id == id:
+		restoring_id = -1
 	if displays != null:
 		displays.stop_app_panel(id)
 		displays.captured.erase(id)
@@ -470,7 +478,11 @@ func _input(event: InputEvent) -> void:
 
 func _start_vr_from_cli() -> void:
 	if _vr_needs_renderer_restart():
-		_restart_for_vr()
+		if "--vr-restarted" in OS.get_cmdline_user_args():
+			# Godot fell back to OpenGL again. Another restart would only repeat that.
+			_vr_changed(false, "VR needs a Vulkan graphics driver. Returned to desktop mode.")
+		else:
+			_restart_for_vr()
 	else:
 		vr.start(scene.find_world_3d())
 
@@ -500,7 +512,7 @@ func _restart_for_vr() -> void:
 	var args := PackedStringArray()
 	if OS.has_feature("editor"):
 		args.append_array(["--path", ProjectSettings.globalize_path("res://")])
-	args.append_array(["--rendering-method", "mobile", "--xr-mode", "on", "--", "--vr"])
+	args.append_array(["--rendering-method", "mobile", "--xr-mode", "on", "--", "--vr", "--vr-restarted"])
 	OS.set_restart_on_exit(true, args)
 	get_tree().quit()
 
@@ -535,6 +547,7 @@ func _update_status() -> void:
 
 
 func _reset_layout() -> void:
+	_restore_zoom()
 	spacing = 47.0
 	workspace.set_spacing(spacing)
 	workspace.reset_layout()
@@ -543,7 +556,6 @@ func _reset_layout() -> void:
 
 func _open_image() -> void:
 	image_panel_id = -1
-	var host: Window = desktop_output if desktop_output != null else displays.workspace_window()
 	if is_instance_valid(image_picker):
 		image_picker.queue_free()
 	image_picker = FileDialog.new()
@@ -552,8 +564,14 @@ func _open_image() -> void:
 	image_picker.filters = PackedStringArray(["*.png, *.jpg, *.jpeg, *.webp; " + tr("Images")])
 	image_picker.use_native_dialog = OS.get_name() == "Android"
 	image_picker.file_selected.connect(_load_image)
-	(host if is_instance_valid(host) else self).add_child(image_picker)
+	_dialog_host().add_child(image_picker)
 	image_picker.popup_centered_ratio(0.85)
+
+
+func _dialog_host() -> Node:
+	# A dialog inside a hidden window never appears, for example in VR without a second display.
+	var output: Window = desktop_output if desktop_output != null else displays.workspace_window()
+	return output if is_instance_valid(output) and output.visible else self
 
 
 func _load_image(path: String) -> void:
@@ -648,13 +666,14 @@ func _load_layout() -> void:
 			saved_indexes.append(index)
 		selected = 0 if not panel_ids.is_empty() else -1
 	var slots: Variant = config.get_value("workspace", "layout_slots", [])
-	if slots is Array and slots.size() == workspace.panels.size():
+	if slots is Array:
+		# Skipped windows, such as a missing image, must not move the remaining ones.
 		var unique := {}
-		for slot in slots:
-			if slot is int and slot >= 0:
-				unique[slot] = true
-		if unique.size() == slots.size():
-			workspace.layout_slots.assign(slots)
+		for index in saved_indexes:
+			if index < slots.size() and slots[index] is int and slots[index] >= 0:
+				unique[slots[index]] = true
+		if unique.size() == workspace.panels.size():
+			workspace.layout_slots.assign(unique.keys())
 	workspace.set_spacing(spacing)
 	for index in range(saved_indexes.size()):
 		var values: Variant = config.get_value("panels", str(saved_indexes[index]), PackedFloat32Array())
@@ -667,7 +686,8 @@ func _restore_next_app() -> void:
 	if not ((is_instance_valid(output) and output.visible) or (vr != null and vr.active) or displays.is_output_active()):
 		return
 	var now := Time.get_ticks_msec()
-	if restoring_id >= 0 and not displays.is_live_panel(restoring_id) and now < restore_deadline:
+	if (restoring_id >= 0 and not displays.is_live_panel(restoring_id)
+			and not displays.has_launch_failed(restoring_id) and now < restore_deadline):
 		return
 	restoring_id = -1
 	while not restore_ids.is_empty():
@@ -729,6 +749,11 @@ func _open_profiles() -> void:
 	var name_field := LineEdit.new()
 	name_field.placeholder_text = tr("Workspace name")
 	fields.add_child(name_field)
+	var save_button := dialog.get_ok_button()
+	save_button.disabled = true
+	name_field.text_changed.connect(func(text: String) -> void:
+		save_button.disabled = text.strip_edges().is_empty()
+	)
 	var names := OptionButton.new()
 	for file in DirAccess.get_files_at(FOLDER):
 		if file.ends_with(".cfg"):
@@ -757,12 +782,12 @@ func _open_profiles() -> void:
 		dialog.queue_free()
 	)
 	dialog.canceled.connect(dialog.queue_free)
-	var host: Window = displays.workspace_window()
-	(host if is_instance_valid(host) and host.visible else self).add_child(dialog)
+	_dialog_host().add_child(dialog)
 	dialog.popup_centered()
 
 
 func _set_spacing(value: float) -> void:
+	_restore_zoom()
 	spacing = value
 	workspace.set_spacing(value)
 	save_timer.start()

@@ -98,8 +98,8 @@ The Godot renderer is shared across platforms. Android has a virtual display and
 
 ```sh
 godot --headless --path . -- --smoke-test
-godot --headless --path . --script tests/rayneo_tracking.gd
-godot --headless --path . --script tests/vr_pose.gd
+for test in tests/*.gd; do godot --headless --path . --script "$test"; done
+python3 -m unittest discover -s tests
 ```
 
 Run without `--headless` on a graphical desktop or under Xvfb to also check that the rendered preview contains a panel. The smoke check covers panel selection from simulated poses, recentering, local image loading, and restoring the demo texture, editing and reloading a transformed panel, and all simulated pose rates at 30, 60, and 120 render updates per second.

@@ -124,6 +124,9 @@ func poll() -> Variant:
 				var model := "GT Max" if imu.board == Imu.GT_MAX else "GT"
 				_show_status("RayNeo %s tracking live · R to recenter", [model])
 	if stage in [1, 2] and now >= deadline:
+		# Glasses that are still starting can miss the first request.
+		_send(0 if stage == 1 else 1)
+		deadline = now + TIMEOUT_MS
 		_show_status("Glasses did not respond. Toggle tracking or reconnect USB.")
 	elif stage == 3 and not is_live():
 		# Wake notifications are firmware-dependent. Re-request the stream while connected.

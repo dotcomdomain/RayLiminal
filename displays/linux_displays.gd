@@ -33,8 +33,11 @@ var frame_ids: Dictionary[int, int] = {}
 var active: Array = []
 var desktop_windows: Array = []
 var desktop_monitors: Array = []
+var failed_launches: Array = []
 var spatial_input_tick := 0
 var native_pointer_active := false
+var app_query: Thread
+var installed_apps: Array = []
 var managed_desktop := (
 	OS.get_environment("XDG_SESSION_TYPE").to_lower() == "wayland"
 	and "KDE" in OS.get_environment("XDG_CURRENT_DESKTOP").to_upper().split(":")
@@ -112,6 +115,7 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 	setup_notice.hide()
 	contents.add_child(setup_notice)
 	set_process(false)
+	_refresh_apps()
 
 
 func open_menu() -> void:
@@ -327,16 +331,36 @@ func _command(action: String, index: int, values: Dictionary = {}) -> void:
 		status.text = "Could not submit the Linux display command."
 
 
+func _refresh_apps() -> void:
+	# Reading every desktop file takes long enough to freeze the picture in the glasses.
+	if app_query == null:
+		app_query = Thread.new()
+		app_query.start(_query_helper.bind(FileAccess.get_file_as_string(HELPER), "--apps"))
+
+
+func _finish_app_query() -> void:
+	if app_query != null:
+		var entries: Variant = app_query.wait_to_finish()
+		app_query = null
+		if entries is Array:
+			installed_apps = entries
+
+
+func _exit_tree() -> void:
+	_finish_app_query()
+
+
 func app_entries() -> Array:
-	var entries: Variant = _query_helper(FileAccess.get_file_as_string(HELPER), "--apps")
+	if app_query != null and (installed_apps.is_empty() or not app_query.is_alive()):
+		_finish_app_query()
+	_refresh_apps()
 	var choices: Array = [
 		{"id": DESKTOP_WINDOW, "label": tr("Share desktop window")},
 		{"id": DESKTOP_MONITOR, "label": tr("Share entire monitor")},
 	]
-	if entries is Array:
-		for entry: Dictionary in entries:
-			if not managed_desktop or not str(entry["id"]).begins_with("desktop-profile:"):
-				choices.append(entry)
+	for entry: Dictionary in installed_apps:
+		if not managed_desktop or not str(entry["id"]).begins_with("desktop-profile:"):
+			choices.append(entry)
 	return choices
 
 
@@ -353,6 +377,10 @@ func launch_app_panel(id: int, app: String) -> void:
 		_command("open_on_desktop", id, capture)
 	elif pid > 0 or _check_dependencies():
 		_command("launch", id, capture)
+
+
+func has_launch_failed(id: int) -> bool:
+	return pid <= 0 or id in failed_launches
 
 
 func stop_app_panel(id: int) -> void:
@@ -436,6 +464,7 @@ func _process(_delta: float) -> void:
 		var next: Array = state.get("panels", []).map(func(id: Variant) -> int: return int(id))
 		desktop_windows = state.get("desktop_windows", []).map(func(id: Variant) -> int: return int(id))
 		desktop_monitors = state.get("desktop_monitors", []).map(func(id: Variant) -> int: return int(id))
+		failed_launches = state.get("failed", []).map(func(id: Variant) -> int: return int(id))
 		for index: int in active:
 			if index not in next:
 				restore_texture(index)
@@ -479,6 +508,7 @@ func _clear_backend() -> void:
 	panel_sizes.clear()
 	desktop_windows.clear()
 	desktop_monitors.clear()
+	failed_launches.clear()
 	pid = -1
 	set_process(false)
 
@@ -535,6 +565,8 @@ func _update_spatial_pointer() -> void:
 			if index < 0 or not FileAccess.file_exists(path):
 				continue
 			var panel: Node3D = workspace.panels[index]
+			if not panel.visible:
+				continue
 			var corners: Array = []
 			for direction in [Vector2(-1, 1), Vector2(1, 1), Vector2(1, -1), Vector2(-1, -1)]:
 				var world := panel.to_global(Vector3(direction.x * Workspace.PANEL_WIDTH / 2,

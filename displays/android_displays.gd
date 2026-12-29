@@ -119,6 +119,10 @@ func is_live_panel(id: int) -> bool:
 	return java != null and java.isAppPanel(id)
 
 
+func has_launch_failed(id: int) -> bool:
+	return java != null and java.hasLaunchFailed(id)
+
+
 func finish_output_gesture(start: Vector3, finish: Vector3, button: int, duration: int) -> void:
 	if button == MOUSE_BUTTON_LEFT:
 		send_gesture(start, finish, duration)

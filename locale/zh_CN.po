@@ -576,6 +576,111 @@ msgstr "安装 Linux 支持"
 msgid "Use Open app on the glasses display."
 msgstr "请在眼镜显示器上选择「打开应用」。"
 
+msgid "Increase window spacing"
+msgstr "增大窗口间距"
+
+msgid "Decrease window spacing"
+msgstr "减小窗口间距"
+
+msgid "Install KDE spatial pointer"
+msgstr "安装 KDE 空间指针"
+
+msgid "Approve the system prompt to install the required Linux packages."
+msgstr "请确认系统提示以安装所需的 Linux 软件包。"
+
+msgid "Could not prepare Linux setup."
+msgstr "无法准备 Linux 安装。"
+
+msgid "Approve the system prompt to install the KDE spatial pointer."
+msgstr "请确认系统提示以安装 KDE 空间指针。"
+
+msgid "Installing Linux support…"
+msgstr "正在安装 Linux 支持…"
+
+msgid "Could not start Linux setup."
+msgstr "无法启动 Linux 安装。"
+
+msgid "KDE pointer setup did not finish."
+msgstr "KDE 指针安装未完成。"
+
+msgid "Linux support is ready. Use Open app on the glasses display."
+msgstr "Linux 支持已就绪。请在眼镜显示器上选择「打开应用」。"
+
+msgid "Linux setup did not finish."
+msgstr "Linux 安装未完成。"
+
+msgid "Install Linux support from the Displays settings first."
+msgstr "请先在「显示器」设置中安装 Linux 支持。"
+
+msgid "Enable RayLiminal Spatial Pointer in KDE Desktop Effects."
+msgstr "请在 KDE 桌面特效中启用 RayLiminal Spatial Pointer。"
+
+msgid "VR needs a Vulkan graphics driver. Returned to desktop mode."
+msgstr "VR 需要 Vulkan 显卡驱动。已返回桌面模式。"
+
+msgid "Desktop window capture requires PyGObject and GStreamer. Open Displays and install Linux support."
+msgstr "捕获桌面窗口需要 PyGObject 和 GStreamer。请打开「显示器」并安装 Linux 支持。"
+
+msgid "Desktop window selection cancelled."
+msgstr "已取消选择桌面窗口。"
+
+msgid "Desktop window selection timed out."
+msgstr "选择桌面窗口超时。"
+
+msgid "The desktop portal could not share the window."
+msgstr "桌面门户无法分享该窗口。"
+
+msgid "The desktop portal did not return the requested window or virtual monitor."
+msgstr "桌面门户未返回所需的窗口或虚拟显示器。"
+
+msgid "Pointer access was not granted for the virtual monitor."
+msgstr "未获得虚拟显示器的鼠标操作权限。"
+
+msgid "Could not start the PipeWire window stream."
+msgstr "无法启动 PipeWire 窗口画面。"
+
+msgid "The desktop portal approved sharing, but no window frames arrived."
+msgstr "桌面门户已允许分享，但未收到窗口画面。"
+
+msgid "The selected app is no longer installed."
+msgstr "所选应用已不再安装。"
+
+msgid "RayLiminal could not connect to the Plasma window manager."
+msgstr "RayLiminal 无法连接 Plasma 窗口管理器。"
+
+msgid "KWin could not load RayLiminal's window-placement script."
+msgstr "KWin 无法载入 RayLiminal 的窗口放置脚本。"
+
+msgid "KWin did not finish the window-placement request."
+msgstr "KWin 未完成窗口放置请求。"
+
+msgid "RayLiminal could not identify the new Plasma virtual monitor."
+msgstr "RayLiminal 无法识别新的 Plasma 虚拟显示器。"
+
+msgid "The desktop could not launch the selected app."
+msgstr "桌面无法启动所选应用。"
+
+msgid "The app reused its existing window. Open a new window in the app first."
+msgstr "应用使用了现有窗口。请先在应用中打开新窗口。"
+
+msgid "RayLiminal could not match the app's window. If it opened on the desktop, it is still running there."
+msgstr "RayLiminal 无法找到该应用的窗口。如果应用已在桌面上打开，它仍在运行。"
+
+msgid "The app window or its virtual monitor closed before it could be moved."
+msgstr "应用窗口或虚拟显示器在移动之前已关闭。"
+
+msgid "Pointer released. Desktop apps are still open."
+msgstr "指针已释放。桌面应用仍然打开。"
+
+msgid "Choose a source in the system sharing dialog."
+msgstr "请在系统共享对话框中选择来源。"
+
+msgid "This panel is already in use. Stop it before opening a desktop app."
+msgstr "此面板正在使用。请先关闭它，再打开桌面应用。"
+
+msgid "Finish setting up the current desktop monitor first."
+msgstr "请先完成当前桌面显示器的设置。"
+
 msgid "Panel tools"
 msgstr "面板工具"
 
