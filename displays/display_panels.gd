@@ -185,4 +185,5 @@ func remember_output(platform: String, target: Variant) -> void:
 
 
 func preferred_output(platform: String) -> Variant:
-	return output_preferences.get_value(platform, "target", null)
+	# Reading a missing key without a default logs an error each time.
+	return output_preferences.get_value(platform, "target") if output_preferences.has_section_key(platform, "target") else null

@@ -1,0 +1,145 @@
+extends SceneTree
+
+const LinuxDisplays = preload("res://displays/linux_displays.gd")
+const Workspace = preload("res://spatial/spatial_workspace.gd")
+
+
+class Displays extends LinuxDisplays:
+	var sent: Array = []
+
+	func output_status() -> String:
+		return "App ready."
+
+	func is_live_panel(_id: int) -> bool:
+		return true
+
+	func can_turn_window(_id: int) -> bool:
+		return true
+
+	func _command(action: String, index: int, _values: Dictionary = {}) -> void:
+		sent.append([action, index])
+
+
+var failures: Array[String] = []
+var displays := Displays.new()
+var runtime := ProjectSettings.globalize_path("user://popup-input-%d" % Time.get_ticks_usec())
+
+
+func _initialize() -> void:
+	run.call_deferred()
+
+
+func check(name: String, passed: bool) -> void:
+	if not passed:
+		failures.append(name)
+
+
+func targets() -> Array:
+	displays.spatial_input_tick = -1000
+	displays._update_spatial_pointer()
+	return JSON.parse_string(FileAccess.get_file_as_string(runtime.path_join("rayliminal-spatial-layout.json")))["panels"]
+
+
+func click(at: Vector2) -> void:
+	for down in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.pressed = down
+		event.position = at
+		displays.spatial_output._handle_input(event)
+
+
+func run() -> void:
+	var previous := OS.get_environment("XDG_RUNTIME_DIR")
+	DirAccess.make_dir_recursive_absolute(runtime.path_join("panel-7"))
+	OS.set_environment("XDG_RUNTIME_DIR", runtime)
+	var view := SubViewport.new()
+	root.add_child(view)
+	var workspace := Workspace.new()
+	view.add_child(workspace)
+	workspace.add_panel()
+	root.add_child(displays)
+	displays.setup(view, func() -> int: return 7, func(_id: int, _texture: Texture2D) -> void: pass, func(_id: int) -> void: pass)
+	displays.workspace = workspace
+	displays.panel_ids = [7]
+	displays.window_title = func(_id: int) -> String: return "App"
+	displays.managed_desktop = true
+	displays.instance_dir = runtime
+	displays.active = [7]
+	displays.desktop_monitors = [7]
+	var file := FileAccess.open(runtime.path_join("panel-7/monitor-name"), FileAccess.WRITE)
+	file.store_string("Virtual-1")
+	file.close()
+	var output := displays.spatial_output
+	output.source = workspace.camera
+	output.size = Vector2i(1280, 720)
+	output._sync_camera()
+	output.show()
+	var controls := output.controls
+	for frame in 3:
+		await process_frame
+	var middle := controls.size / 2.0
+
+	check("app is a target", targets().any(func(panel: Dictionary) -> bool: return panel["output"] == "Virtual-1"))
+	click(middle)
+	await process_frame
+	check("missing effect is explained", controls.message == LinuxDisplays.POINTER_ENABLE)
+	controls.notice_until = 0
+	displays.install_pointer.show()
+	click(middle)
+	await process_frame
+	check("explained again, with the installer", controls.message == LinuxDisplays.POINTER_INSTALL)
+	controls.notice_until = 0
+	displays.native_pointer_active = true
+	click(middle)
+	await process_frame
+	check("nothing to explain with the effect", controls.message != LinuxDisplays.POINTER_INSTALL)
+
+	for close: String in ["cancel", "confirm", "hide", "free"]:
+		var dialog := ConfirmationDialog.new()
+		output.add_child(dialog)
+		dialog.popup_centered()
+		check("dialog has the pointer", targets().is_empty())
+		controls.cursor = Vector2.ONE
+		click(controls.buttons[1].get_center())
+		check("nothing behind the dialog reacts", not controls.arranging and controls.cursor == Vector2.ONE)
+		match close:
+			"cancel": dialog.get_cancel_button().pressed.emit()
+			"confirm": dialog.get_ok_button().pressed.emit()
+			"hide": dialog.hide()
+			"free": dialog.free()
+		await process_frame
+		check("input returns after " + close, not targets().is_empty())
+		if is_instance_valid(dialog):
+			dialog.free()
+
+	click(controls.buttons[1].get_center())
+	check("layout mode", controls.arranging)
+	click(middle)
+	await process_frame
+	check("layout mode is explained", controls.message.begins_with("Layout mode is on"))
+	click(controls.buttons[0].get_center())
+
+	await process_frame
+	var bar: Dictionary = controls.title_bars[0]
+	var names := {"close": "Release app", "maximize": "Maximize or restore", "follow": "Follow my head",
+		"turn": "Turn to portrait", "resize": "Drag to resize"}
+	for part: String in names:
+		controls.set_cursor((bar[part] as Rect2).get_center())
+		check("name of " + part, controls.hint() == names[part])
+	controls.set_cursor((bar["title"] as Rect2).position + Vector2(9, 9))
+	check("no name on the title", controls.hint().is_empty())
+
+	displays.output_preferences.clear()
+	check("no remembered display", displays.preferred_output("linux") == null)
+	displays.output_preferences.set_value("linux", "target", {"index": 1})
+	check("remembered display", displays.preferred_output("linux") == {"index": 1})
+
+	OS.set_environment("XDG_RUNTIME_DIR", previous)
+	for name: String in ["panel-7/monitor-name", "panel-7", "rayliminal-spatial-layout.json", ""]:
+		DirAccess.remove_absolute(runtime.path_join(name))
+	displays.queue_free()
+	view.queue_free()
+	await process_frame
+	print("Dialogs, notices and button names in the glasses: ", "passed" if failures.is_empty() else failures)
+	quit(0 if failures.is_empty() else 1)
