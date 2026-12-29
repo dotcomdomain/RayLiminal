@@ -457,9 +457,10 @@ func _draw_titles(font: Font) -> void:
 		var window: Node3D = adapter.workspace.panels[i]
 		if not window.visible:
 			continue
-		var top_left := window.to_global(Vector3(-Workspace.PANEL_WIDTH / 2, Workspace.PANEL_HEIGHT / 2, 0))
-		var top_right := window.to_global(Vector3(Workspace.PANEL_WIDTH / 2, Workspace.PANEL_HEIGHT / 2, 0))
-		var bottom_right := window.to_global(Vector3(Workspace.PANEL_WIDTH / 2, -Workspace.PANEL_HEIGHT / 2, 0))
+		var half: Vector2 = adapter.workspace.panel_size(i) / 2.0
+		var top_left := window.to_global(Vector3(-half.x, half.y, 0))
+		var top_right := window.to_global(Vector3(half.x, half.y, 0))
+		var bottom_right := window.to_global(Vector3(half.x, -half.y, 0))
 		if camera.is_position_behind(top_left) or camera.is_position_behind(top_right) or camera.is_position_behind(bottom_right):
 			continue
 		var left := camera.unproject_position(top_left)

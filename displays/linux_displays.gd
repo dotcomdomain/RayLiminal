@@ -14,8 +14,9 @@ const TRACKING_SETUP := "--tracking"
 const TRACKING_READY := "Glasses tracking is allowed. Unplug the glasses and reconnect them."
 const DESKTOP_WINDOW := "rayliminal:desktop-window"
 const DESKTOP_MONITOR := "rayliminal:desktop-monitor"
-var panel_sizes: Dictionary = {}
-var presented_resolution := Vector2i.ZERO
+const FRAME_HEADER := 12
+var panel_sizes: Dictionary[int, Vector2i] = {}
+var presented_screen := Rect2i()
 var presented_screen_count := 0
 
 var menu := ColorRect.new()
@@ -39,6 +40,7 @@ var frames_dir := ""
 var pid := -1
 var request_id := 0
 var frame_ids: Dictionary[int, int] = {}
+var source_sizes: Dictionary[int, Dictionary] = {}
 var active: Array = []
 var desktop_windows: Array = []
 var desktop_monitors: Array = []
@@ -306,7 +308,7 @@ func _present() -> void:
 
 
 func _present_screen(target: int) -> void:
-	presented_resolution = DisplayServer.screen_get_size(target)
+	presented_screen = _screen_area(target)
 	presented_screen_count = DisplayServer.get_screen_count()
 	spatial_output.present(preview, target)
 	output_started.emit()
@@ -325,8 +327,8 @@ func _restore_output() -> void:
 		if screen != primary and DisplayServer.screen_get_size(screen) == target.get("size"):
 			candidates.append(screen)
 	if spatial_output.visible:
-		if count < presented_screen_count and (spatial_output.current_screen not in candidates
-				or DisplayServer.screen_get_size(spatial_output.current_screen) != presented_resolution):
+		var current: int = spatial_output.current_screen
+		if count < presented_screen_count and is_output_lost(presented_screen, _screen_area(current), current in candidates):
 			spatial_output.stop(false)
 		else:
 			presented_screen_count = count
@@ -335,6 +337,15 @@ func _restore_output() -> void:
 		_present_screen(candidates[0])
 	elif int(target.get("index", -1)) in candidates:
 		_present_screen(int(target["index"]))
+
+
+func _screen_area(screen: int) -> Rect2i:
+	return Rect2i(DisplayServer.screen_get_position(screen), DisplayServer.screen_get_size(screen))
+
+
+## Closing an app also removes a screen, its virtual monitor. The output only ends when its own screen is gone.
+static func is_output_lost(presented: Rect2i, current: Rect2i, is_candidate: bool) -> bool:
+	return current != presented and (not is_candidate or current.size != presented.size)
 
 
 func _ensure_backend() -> bool:
@@ -514,7 +525,6 @@ func _process(_delta: float) -> void:
 		if not content.is_empty():
 			state = JSON.parse_string(content)
 	if state is Dictionary:
-		panel_sizes = state.get("sizes", {})
 		frames_dir = str(state.get("frames", instance_dir))
 		var next: Array = state.get("panels", []).map(func(id: Variant) -> int: return int(id))
 		desktop_windows = state.get("desktop_windows", []).map(func(id: Variant) -> int: return int(id))
@@ -524,6 +534,8 @@ func _process(_delta: float) -> void:
 			if index not in next:
 				restore_texture(index)
 				frame_ids.erase(index)
+				source_sizes.erase(index)
+				panel_sizes.erase(index)
 		active = next
 		var message := tr(str(state.get("message_template", state.get("message", ""))))
 		var args: Array = state.get("message_args", [])
@@ -532,27 +544,38 @@ func _process(_delta: float) -> void:
 		if status.text != message:
 			status.text = message
 	for index: int in active:
-		var resolution := _panel_size(index)
-		var pixel_bytes := resolution.x * resolution.y * 4
 		var file := FileAccess.open(frames_dir.path_join("panel-%d.rgba" % index), FileAccess.READ)
-		if file == null or file.get_length() != 4 + pixel_bytes:
+		if file == null or file.get_length() < FRAME_HEADER:
 			continue
 		var serial := file.get_32()
+		var resolution := Vector2i(file.get_32(), file.get_32())
+		var pixel_bytes := resolution.x * resolution.y * 4
+		if file.get_length() != FRAME_HEADER + pixel_bytes:
+			continue
 		if serial != frame_ids.get(index, 0):
 			frame_ids[index] = serial
+			panel_sizes[index] = resolution
+			_read_source_size(index, resolution)
 			upload_frame(index, file.get_buffer(pixel_bytes), resolution)
 	if pid > 0 and not OS.is_process_running(pid):
 		_clear_backend()
 		status.text = "The Linux display worker stopped. Open an app to restart it."
 
 
+func _read_source_size(index: int, resolution: Vector2i) -> void:
+	var path := instance_dir.path_join("panel-%d/sizes.json" % index)
+	if not FileAccess.file_exists(path):
+		return
+	var content := FileAccess.get_file_as_string(path)
+	var sizes: Variant = JSON.parse_string(content) if not content.is_empty() else null
+	if sizes is Dictionary and sizes != source_sizes.get(index, {}):
+		source_sizes[index] = sizes
+		# The log is what a report about a wrong picture needs.
+		print("Panel %d: picture %s, received %s, virtual monitor %s" % [index + 1, resolution, sizes["stream"], sizes["monitor"]])
+
+
 func _panel_size(index: int) -> Vector2i:
-	var dimensions: Array = panel_sizes.get(str(index), [])
-	if dimensions.size() == 2:
-		var resolution := Vector2i(int(dimensions[0]), int(dimensions[1]))
-		if resolution in CAPTURE_SIZES:
-			return resolution
-	return capture_size
+	return panel_sizes.get(index, capture_size)
 
 
 func _clear_backend() -> void:
@@ -560,6 +583,7 @@ func _clear_backend() -> void:
 		restore_texture(index)
 	active.clear()
 	frame_ids.clear()
+	source_sizes.clear()
 	panel_sizes.clear()
 	desktop_windows.clear()
 	desktop_monitors.clear()
@@ -646,9 +670,9 @@ func _update_spatial_pointer() -> void:
 			if not panel.visible:
 				continue
 			var corners: Array = []
-			for direction in [Vector2(-1, 1), Vector2(1, 1), Vector2(1, -1), Vector2(-1, -1)]:
-				var world := panel.to_global(Vector3(direction.x * Workspace.PANEL_WIDTH / 2,
-					direction.y * Workspace.PANEL_HEIGHT / 2, 0))
+			var half: Vector2 = workspace.panel_size(index) / 2.0
+			for direction: Vector2 in [Vector2(-1, 1), Vector2(1, 1), Vector2(1, -1), Vector2(-1, -1)]:
+				var world := panel.to_global(Vector3(direction.x * half.x, direction.y * half.y, 0))
 				if camera.is_position_behind(world):
 					break
 				var projected := camera.unproject_position(world) / host.size

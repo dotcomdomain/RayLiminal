@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -25,9 +26,10 @@ VIRTUAL_SOURCE = 4
 POINTER_DEVICE = 2
 KEYBOARD_DEVICE = 1
 CURSOR_EMBEDDED = 2
-FRAME_HEADER = struct.Struct("<I")
+FRAME_HEADER = struct.Struct("<III")
 PERSIST_UNTIL_REVOKED = 2
 RESTORE_SECONDS = 3
+PORTAL_SIZE = (1920, 1080)
 PERMISSION_NOTICE = ("KDE asks once if RayLiminal may control the pointer and keyboard. The question opens on "
                      "your desktop. Allow it and leave the checkbox selected.")
 PERMISSION_EXPIRED = "The saved KDE permission is no longer valid. Answer the KDE question on your desktop."
@@ -293,26 +295,112 @@ class ScreenCast:
                 pass
 
 
+def frame_size(chosen, received):
+    """Keep the received shape. The chosen size only limits the number of pixels."""
+    scale = min(1.0, math.sqrt(chosen[0] * chosen[1] / (received[0] * received[1])))
+    return max(1, round(received[0] * scale)), max(1, round(received[1] * scale))
+
+
+def request_size(chosen, monitor):
+    """The stream size to ask KWin for.
+
+    From Plasma 6.8 a virtual monitor takes the size that the stream asks for. On a rotated monitor
+    KWin instead squeezes the picture into that size, so then ask for the size the monitor has.
+    """
+    if abs(chosen[0] * monitor[1] / (chosen[1] * monitor[0]) - 1) < 0.01:
+        return chosen
+    for width, height in (chosen, PORTAL_SIZE):
+        for size in ((width, height), (height, width)):
+            # A fractional scale can round the reported size by a pixel or two.
+            if abs(size[0] - monitor[0]) <= 2 and abs(size[1] - monitor[1]) <= 2:
+                return size
+    return monitor
+
+
+class VirtualMonitor:
+    """Keep the stream in the shape of our own Plasma virtual monitor."""
+
+    def __init__(self, portal, workspace, output, chosen):
+        self.portal, self.workspace, self.output, self.chosen = portal, workspace, output, chosen
+        self.pixels = None
+        self.scale = 1.0
+        self.source = None
+        self.requested = chosen
+        self.stop = workspace.watch_size(output, self.resized)
+
+    def resized(self, state):
+        width, height = round(state["width"]), round(state["height"])
+        if width <= 0 or height <= 0:
+            return
+        self.portal.stream_size = (width, height)
+        self.pixels = (round(width * state["scale"]), round(height * state["scale"]))
+        self.scale = state["scale"]
+        size = request_size(self.chosen, self.pixels)
+        if size != self.requested:
+            self.requested = size
+            if self.source:
+                self.source(size)
+
+    def is_ready(self):
+        return self.requested == self.chosen and self.scale == 1
+
+    def wait(self, condition, seconds):
+        context = self.portal.glib.MainContext.default()
+        deadline = time.monotonic() + seconds
+        while not condition() and time.monotonic() < deadline and not (self.portal.cancelled or self.portal.closed):
+            if not context.iteration(False):
+                time.sleep(0.01)
+
+    def prepare(self):
+        self.wait(lambda: self.pixels, 3)
+        if self.pixels and not self.is_ready():
+            self.workspace.reset_output(self.output)
+            self.wait(self.is_ready, 2)
+
+
 def frame_pipeline(gst, source, width, height):
     pipeline = gst.parse_launch(
-        f"{source} ! videoconvert ! videoscale add-borders=true ! "
-        f"video/x-raw,format=RGBA,width={width},height={height},pixel-aspect-ratio=1/1 ! "
+        f"{source} ! capsfilter name=source caps=video/x-raw ! videoconvert ! videoscale add-borders=false ! "
+        "capsfilter name=panel caps=video/x-raw,format=RGBA ! "
         "appsink name=frames max-buffers=1 drop=true sync=false"
     )
+    panel = pipeline.get_by_name("panel")
+
+    def follow_shape(_pad, info):
+        # This runs before the first frame of a new size continues, so no frame is ever stretched.
+        event = info.get_event()
+        if event.type == gst.EventType.CAPS:
+            size = frame_size((width, height), caps_size(event.parse_caps()))
+            panel.set_property("caps", gst.Caps.from_string(
+                "video/x-raw,format=RGBA,pixel-aspect-ratio=1/1,width=%d,height=%d" % size))
+        return gst.PadProbeReturn.OK
+
+    pipeline.get_by_name("source").get_static_pad("src").add_probe(
+        gst.PadProbeType.EVENT_DOWNSTREAM, follow_shape)
     return pipeline, pipeline.get_by_name("frames")
 
 
-def write_status(directory, message):
-    path = directory / "app-status.json"
+def caps_size(caps):
+    if caps is None:
+        return None
+    structure = caps.get_structure(0)
+    return structure.get_value("width"), structure.get_value("height")
+
+
+def write_json(path, value):
     pending = path.with_suffix(".tmp")
-    pending.write_text(json.dumps(message))
+    pending.write_text(json.dumps(value))
     pending.replace(path)
+
+
+def write_status(directory, message):
+    write_json(directory / "app-status.json", message)
 
 
 def capture(portal, gst, directory, width, height, app_path=None, fps=60, frame_path=None):
     from panel_host import FramePacer
 
-    workspace = None
+    workspace = monitor = None
     if app_path:
         from kwin_workspace import Workspace
 
@@ -323,9 +411,21 @@ def capture(portal, gst, directory, width, height, app_path=None, fps=60, frame_
     node, fd = portal.open()
     pipeline = None
     try:
-        pipeline, sink = frame_pipeline(
-            gst, f"pipewiresrc fd={fd} path={node} ! video/x-raw", width, height,
-        )
+        if workspace:
+            output = workspace.new_output(previous_outputs)
+            (directory / "monitor-name").write_text(output)
+            monitor = VirtualMonitor(portal, workspace, output, (width, height))
+            monitor.prepare()
+        pipeline, sink = frame_pipeline(gst, f"pipewiresrc fd={fd} path={node}", width, height)
+        source = pipeline.get_by_name("source")
+        if monitor:
+            def ask_for(size):
+                # Older Plasma versions have one fixed size, so any other size must stay possible.
+                source.set_property("caps", gst.Caps.from_string(
+                    "video/x-raw,width=%d,height=%d;video/x-raw" % size))
+
+            ask_for(monitor.requested)
+            monitor.source = ask_for
         if pipeline.set_state(gst.State.PLAYING) == gst.StateChangeReturn.FAILURE:
             raise RuntimeError("Could not start the PipeWire window stream.")
         bus = pipeline.get_bus()
@@ -337,9 +437,8 @@ def capture(portal, gst, directory, width, height, app_path=None, fps=60, frame_
         pending = frame_path.with_suffix(".tmp")
         pacer = FramePacer(fps)
         app_request = directory / "app.json"
+        sizes = None
         if workspace:
-            output = workspace.new_output(previous_outputs)
-            (directory / "monitor-name").write_text(output)
             place_app(workspace, app_path, output)
             (directory / "managed-ready").touch()
         while not portal.cancelled and not portal.closed:
@@ -382,14 +481,21 @@ def capture(portal, gst, directory, width, height, app_path=None, fps=60, frame_
                 continue
             pacer.accept(time.monotonic())
             buffer = sample.get_buffer()
-            if buffer.get_size() != width * height * 4:
+            picture = caps_size(sample.get_caps())
+            if buffer.get_size() != picture[0] * picture[1] * 4:
                 raise RuntimeError("Unexpected PipeWire window frame size.")
+            delivered = {"stream": caps_size(source.get_static_pad("src").get_current_caps()), "monitor": monitor and portal.stream_size}
+            if delivered != sizes:
+                sizes = delivered
+                write_json(directory / "sizes.json", sizes)
             sequence = (sequence % 0xFFFFFFFF) + 1
             with pending.open("wb") as frame:
-                frame.write(FRAME_HEADER.pack(sequence))
+                frame.write(FRAME_HEADER.pack(sequence, *picture))
                 frame.write(buffer.extract_dup(0, buffer.get_size()))
             pending.replace(frame_path)
     finally:
+        if monitor:
+            monitor.stop()
         if pipeline:
             pipeline.set_state(gst.State.NULL)
         os.close(fd)

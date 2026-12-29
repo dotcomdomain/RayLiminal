@@ -1,8 +1,10 @@
 extends Node3D
 
-const PANEL_WIDTH := 1.52
-const PANEL_HEIGHT := PANEL_WIDTH * 9.0 / 16.0
+# A window without a picture yet. Every picture gets about this area, in its own shape.
+const DEFAULT_SIZE := Vector2(1.52, 0.855)
+const LONGEST_SIDE := 1.52
 const DISTANCE := 2.05
+const ROW_SPACING := 23.0
 
 var camera := Camera3D.new()
 var panels: Array[MeshInstance3D] = []
@@ -50,7 +52,7 @@ func _ready() -> void:
 func add_panel() -> void:
 	var panel := MeshInstance3D.new()
 	var quad := QuadMesh.new()
-	quad.size = Vector2(PANEL_WIDTH, PANEL_HEIGHT)
+	quad.size = DEFAULT_SIZE
 	panel.mesh = quad
 	var material := StandardMaterial3D.new()
 	material.albedo_color = Color("#192332")
@@ -68,21 +70,56 @@ func add_panel() -> void:
 	_apply_layout(panels.size() - 1)
 
 
+func panel_size(index: int) -> Vector2:
+	return (panels[index].mesh as QuadMesh).size
+
+
+## Give a window the shape of its picture, as width divided by height. Its place stays the same.
+func set_shape(index: int, ratio: float) -> void:
+	if not is_finite(ratio) or ratio <= 0.0:
+		return
+	var width := minf(sqrt(DEFAULT_SIZE.x * DEFAULT_SIZE.y * ratio), LONGEST_SIDE * minf(1.0, ratio))
+	var size := Vector2(width, width / ratio)
+	if size.is_equal_approx(panel_size(index)):
+		return
+	var place := _followed_place()
+	(panels[index].mesh as QuadMesh).size = size
+	_places_changed(place)
+
+
+func shapes() -> PackedFloat32Array:
+	var ratios := PackedFloat32Array()
+	for index in range(panels.size()):
+		ratios.append(panel_size(index).aspect())
+	return ratios
+
+
 func remove_panel(index: int) -> void:
 	glides.erase(panels[index])
 	if follow_panel == panels[index]:
 		follow_panel = null
+	var place := _followed_place()
 	panels[index].hide()
 	panels[index].queue_free()
 	panels.remove_at(index)
 	materials.remove_at(index)
 	layouts.remove_at(index)
 	layout_slots.remove_at(index)
+	_places_changed(place)
 
 
 func set_spacing(degrees: float) -> void:
-	var place := _place(followed()) if follow_panel != null else Vector2.ZERO
+	var place := _followed_place()
 	spacing = degrees
+	_places_changed(place)
+
+
+func _followed_place() -> Vector2:
+	return _place(followed()) if follow_panel != null else Vector2.ZERO
+
+
+## Move the windows to their new places. The following one stays where the user sees it.
+func _places_changed(place: Vector2) -> void:
 	if follow_panel != null:
 		glides[follow_panel].turn += place - _place(followed())
 	for index in range(panels.size()):
@@ -165,7 +202,11 @@ func update_follow(view: Basis, delta: float) -> void:
 		var nearness := 1.0
 		if panel == follow_panel:
 			nearness = _nearness(index)
-			var away := _shortest(_in_view(index, follow_anchor) - _from_view(index))
+			var seen := _from_view(index)
+			var room := _room(index)
+			# Look up and down along a window that is taller than the view. It only follows past its ends.
+			var anchor := follow_anchor if room.x < room.y else Vector2(follow_anchor.x, seen.y)
+			var away := _shortest(_in_view(index, anchor) - seen)
 			target = glide.turn + away
 			if absf(away.x) > FOLLOW_REST.x or absf(away.y) > FOLLOW_REST.y:
 				glide.moving = true
@@ -214,14 +255,25 @@ func _from_view(index: int) -> Vector2:
 
 
 func _in_view(index: int, offset: Vector2) -> Vector2:
-	var half := tan(deg_to_rad(camera.fov / 2.0))
-	var window := layouts[index][3] / layouts[index][2] / 2.0
-	var room := Vector2(rad_to_deg(atan(half) - atan(PANEL_WIDTH * window)),
-		rad_to_deg(atan(half * 9.0 / 16.0) - atan(PANEL_HEIGHT * window)))
-	var top := room.y - FOLLOW_MARGIN.x
-	var bottom := FOLLOW_MARGIN.y - room.y
-	return Vector2(clampf(offset.x, -room.x, room.x) if room.x > 0.0 else 0.0,
-		clampf(offset.y, bottom, top) if bottom < top else (bottom + top) / 2.0)
+	var side := _side_room(index)
+	var room := _room(index)
+	return Vector2(clampf(offset.x, -side, side) if side > 0.0 else 0.0,
+		clampf(offset.y, minf(room.x, room.y), maxf(room.x, room.y)))
+
+
+func _side_room(index: int) -> float:
+	return camera.fov / 2.0 - rad_to_deg(atan(_seen_size(index).x))
+
+
+## How low and how high the middle of a window can be with its bottom and top in view.
+## A window that is taller than the view has them the other way round.
+func _room(index: int) -> Vector2:
+	var room := rad_to_deg(atan(tan(deg_to_rad(camera.fov / 2.0)) * 9.0 / 16.0) - atan(_seen_size(index).y))
+	return Vector2(FOLLOW_MARGIN.y - room, room - FOLLOW_MARGIN.x)
+
+
+func _seen_size(index: int) -> Vector2:
+	return panel_size(index) * layouts[index][3] / layouts[index][2] / 2.0
 
 
 func _nearness(index: int) -> float:
@@ -234,11 +286,29 @@ func _nearness(index: int) -> float:
 
 
 func _place(index: int) -> Vector2:
+	return home(index) + Vector2(layouts[index][0], layouts[index][1])
+
+
+## The middle of a window's slot, in degrees.
+func home(index: int) -> Vector2:
 	var slot := layout_slots[index]
 	var column := slot % 7
 	var row := floori(slot / 7.0)
-	return Vector2(ceili(column / 2.0) * (-1 if column % 2 == 1 else 1) * spacing + layouts[index][0],
-		ceili(row / 2.0) * (1 if row % 2 == 1 else -1) * 23.0 + layouts[index][1])
+	var height := ceili(row / 2.0) * ROW_SPACING
+	# Tall windows push the rows apart: those in the middle row, in this row, and in the rows between.
+	var tallest: Dictionary[int, float] = {}
+	for other in range(panels.size()):
+		var other_row := floori(layout_slots[other] / 7.0)
+		if row > 0 and other_row <= row and (other_row == 0 or other_row % 2 == row % 2):
+			var extra := _angular_height(panel_size(other).y) - _angular_height(DEFAULT_SIZE.y)
+			tallest[other_row] = maxf(tallest.get(other_row, 0.0), extra)
+	for other_row: int in tallest:
+		height += tallest[other_row] * (0.5 if other_row in [0, row] else 1.0)
+	return Vector2(ceili(column / 2.0) * (-1 if column % 2 == 1 else 1) * spacing, height * (1 if row % 2 == 1 else -1))
+
+
+static func _angular_height(height: float) -> float:
+	return rad_to_deg(2.0 * atan(height / 2.0 / DISTANCE))
 
 
 func _apply_layout(index: int) -> void:
@@ -260,6 +330,8 @@ func _apply_layout(index: int) -> void:
 
 func set_panel_texture(index: int, texture: Texture2D) -> void:
 	assert(index >= 0 and index < materials.size())
+	if texture != null:
+		set_shape(index, texture.get_size().aspect())
 	materials[index].albedo_texture = texture
 	materials[index].albedo_color = Color.WHITE if texture != null else Color("#192332")
 
@@ -288,7 +360,8 @@ func panel_hit(pixel: Vector2, view: Camera3D = camera) -> Vector3:
 		var candidate := panel_coordinates(pixel, view, index)
 		if candidate.z < 0 or candidate.x < 0 or candidate.x > 1 or candidate.y < 0 or candidate.y > 1:
 			continue
-		var local := Vector3((candidate.x - 0.5) * PANEL_WIDTH, (0.5 - candidate.y) * PANEL_HEIGHT, 0)
+		var size := panel_size(index)
+		var local := Vector3((candidate.x - 0.5) * size.x, (0.5 - candidate.y) * size.y, 0)
 		var distance := panels[index].to_global(local).distance_squared_to(view.global_position)
 		if distance < closest:
 			picked = candidate
@@ -305,4 +378,5 @@ func panel_coordinates(pixel: Vector2, view: Camera3D, index: int) -> Vector3:
 	if point == null:
 		return Vector3(0, 0, -1)
 	var local := panel.to_local(point)
-	return Vector3(local.x / PANEL_WIDTH + 0.5, 0.5 - local.y / PANEL_HEIGHT, index)
+	var size := panel_size(index)
+	return Vector3(local.x / size.x + 0.5, 0.5 - local.y / size.y, index)
