@@ -15,7 +15,7 @@ const TRACKING_READY := "Glasses tracking is allowed. Unplug the glasses and rec
 const DESKTOP_WINDOW := "rayliminal:desktop-window"
 const DESKTOP_MONITOR := "rayliminal:desktop-monitor"
 var panel_sizes: Dictionary = {}
-var presented_resolution := Vector2i.ZERO
+var presented_screen := Rect2i()
 var presented_screen_count := 0
 
 var menu := ColorRect.new()
@@ -307,7 +307,7 @@ func _present() -> void:
 
 
 func _present_screen(target: int) -> void:
-	presented_resolution = DisplayServer.screen_get_size(target)
+	presented_screen = _screen_area(target)
 	presented_screen_count = DisplayServer.get_screen_count()
 	spatial_output.present(preview, target)
 	output_started.emit()
@@ -326,8 +326,8 @@ func _restore_output() -> void:
 		if screen != primary and DisplayServer.screen_get_size(screen) == target.get("size"):
 			candidates.append(screen)
 	if spatial_output.visible:
-		if count < presented_screen_count and (spatial_output.current_screen not in candidates
-				or DisplayServer.screen_get_size(spatial_output.current_screen) != presented_resolution):
+		var current: int = spatial_output.current_screen
+		if count < presented_screen_count and is_output_lost(presented_screen, _screen_area(current), current in candidates):
 			spatial_output.stop(false)
 		else:
 			presented_screen_count = count
@@ -336,6 +336,15 @@ func _restore_output() -> void:
 		_present_screen(candidates[0])
 	elif int(target.get("index", -1)) in candidates:
 		_present_screen(int(target["index"]))
+
+
+func _screen_area(screen: int) -> Rect2i:
+	return Rect2i(DisplayServer.screen_get_position(screen), DisplayServer.screen_get_size(screen))
+
+
+## Closing an app also removes a screen, its virtual monitor. The output only ends when its own screen is gone.
+static func is_output_lost(presented: Rect2i, current: Rect2i, is_candidate: bool) -> bool:
+	return current != presented and (not is_candidate or current.size != presented.size)
 
 
 func _ensure_backend() -> bool:
