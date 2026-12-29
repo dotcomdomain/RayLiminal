@@ -82,6 +82,7 @@ class X11:
         ptr, ulong, integer = C.c_void_p, C.c_ulong, C.c_int
         self.open = declare(xlib, "XOpenDisplay", ptr, C.c_char_p)
         self.close = declare(xlib, "XCloseDisplay", integer, ptr)
+        self.socket = declare(xlib, "XConnectionNumber", integer, ptr)
         self.root = declare(xlib, "XDefaultRootWindow", ulong, ptr)
         self.image = declare(xlib, "XGetImage", C.POINTER(XImage), ptr, ulong,
                              integer, integer, C.c_uint, C.c_uint, ulong, integer)
@@ -441,7 +442,12 @@ class Panel:
             if self.server.poll() is None:
                 self.quit_desktop_firefox()
         if self.connection:
-            self.x11.close(self.connection)
+            if self.server.poll() is None:
+                self.x11.close(self.connection)
+            else:
+                # XCloseDisplay talks to the server. Xlib ends this whole process, and with it
+                # every other panel, when that server is gone.
+                os.close(self.x11.socket(self.connection))
             self.connection = None
         for child in (self.app, self.wm, self.server):
             if child is None:
