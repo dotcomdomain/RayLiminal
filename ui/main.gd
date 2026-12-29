@@ -739,6 +739,11 @@ func _open_profiles() -> void:
 	var name_field := LineEdit.new()
 	name_field.placeholder_text = tr("Workspace name")
 	fields.add_child(name_field)
+	var save_button := dialog.get_ok_button()
+	save_button.disabled = true
+	name_field.text_changed.connect(func(text: String) -> void:
+		save_button.disabled = text.strip_edges().is_empty()
+	)
 	var names := OptionButton.new()
 	for file in DirAccess.get_files_at(FOLDER):
 		if file.ends_with(".cfg"):
