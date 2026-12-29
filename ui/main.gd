@@ -87,7 +87,9 @@ func _ready() -> void:
 	brand.add_child(heading)
 
 	scene.size = Vector2i(1280, 720)
-	scene.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	# Only Android shows this image. Elsewhere the output window has its own camera.
+	scene.render_target_update_mode = (SubViewport.UPDATE_ALWAYS if test_mode or OS.get_name() == "Android"
+		else SubViewport.UPDATE_DISABLED)
 	add_child(scene)
 	scene.add_child(workspace)
 	match OS.get_name():
