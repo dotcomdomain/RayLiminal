@@ -548,7 +548,6 @@ func _reset_layout() -> void:
 
 func _open_image() -> void:
 	image_panel_id = -1
-	var host: Window = desktop_output if desktop_output != null else displays.workspace_window()
 	if is_instance_valid(image_picker):
 		image_picker.queue_free()
 	image_picker = FileDialog.new()
@@ -557,8 +556,14 @@ func _open_image() -> void:
 	image_picker.filters = PackedStringArray(["*.png, *.jpg, *.jpeg, *.webp; " + tr("Images")])
 	image_picker.use_native_dialog = OS.get_name() == "Android"
 	image_picker.file_selected.connect(_load_image)
-	(host if is_instance_valid(host) else self).add_child(image_picker)
+	_dialog_host().add_child(image_picker)
 	image_picker.popup_centered_ratio(0.85)
+
+
+func _dialog_host() -> Node:
+	# A dialog inside a hidden window never appears, for example in VR without a second display.
+	var output: Window = desktop_output if desktop_output != null else displays.workspace_window()
+	return output if is_instance_valid(output) and output.visible else self
 
 
 func _load_image(path: String) -> void:
@@ -762,8 +767,7 @@ func _open_profiles() -> void:
 		dialog.queue_free()
 	)
 	dialog.canceled.connect(dialog.queue_free)
-	var host: Window = displays.workspace_window()
-	(host if is_instance_valid(host) and host.visible else self).add_child(dialog)
+	_dialog_host().add_child(dialog)
 	dialog.popup_centered()
 
 
