@@ -345,9 +345,6 @@ msgstr "请先关闭此面板，再在其中启动其他应用。"
 msgid "System language"
 msgstr "系统语言"
 
-msgid "Text for the focused app field"
-msgstr "输入到应用中当前选中的文本框"
-
 msgid "The Linux display worker is missing from this build."
 msgstr "此版本缺少 Linux 显示服务。"
 
@@ -672,9 +669,6 @@ msgstr "RayLiminal 无法识别新的 Plasma 虚拟显示器。"
 msgid "The desktop could not launch the selected app."
 msgstr "桌面无法启动所选应用。"
 
-msgid "The app reused its existing window. Open a new window in the app first."
-msgstr "应用使用了现有窗口。请先在应用中打开新窗口。"
-
 msgid "RayLiminal could not match the app's window. If it opened on the desktop, it is still running there."
 msgstr "RayLiminal 无法找到该应用的窗口。如果应用已在桌面上打开，它仍在运行。"
 
@@ -800,3 +794,27 @@ msgstr "跟随头部转动"
 
 msgid "Stop following my head"
 msgstr "停止跟随头部"
+
+msgid "Type text or search apps"
+msgstr "输入文字或搜索应用"
+
+msgid "Type to search apps"
+msgstr "输入以搜索应用"
+
+msgid "No app matches"
+msgstr "没有匹配的应用"
+
+msgid "Release app"
+msgstr "释放应用"
+
+msgid "Stop sharing"
+msgstr "停止分享"
+
+msgid "This app is already open. Choose a window."
+msgstr "此应用已打开。请选择窗口。"
+
+msgid "This app has only one window. Choose it to move it here."
+msgstr "此应用只有一个窗口。选择后会将其移到这里。"
+
+msgid "This app can only have one window. Open it again and choose that window."
+msgstr "此应用只能有一个窗口。请重新打开并选择该窗口。"

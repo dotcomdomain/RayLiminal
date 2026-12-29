@@ -270,6 +270,8 @@ func _launch_window(app: String, label: String) -> void:
 	_add_panel({"type": "app", "app": app, "label": label})
 	selected = panel_ids.size() - 1
 	displays.launch_app_panel(panel_ids[selected], app)
+	if app not in [LinuxDisplays.DESKTOP_WINDOW, LinuxDisplays.DESKTOP_MONITOR]:
+		displays.remember_app(app)
 	save_timer.start()
 
 

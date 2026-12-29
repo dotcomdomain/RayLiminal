@@ -414,13 +414,21 @@ func app_entries() -> Array:
 		_finish_app_query()
 	_refresh_apps()
 	var choices: Array = [
-		{"id": DESKTOP_WINDOW, "label": tr("Share desktop window")},
-		{"id": DESKTOP_MONITOR, "label": tr("Share entire monitor")},
+		{"id": DESKTOP_WINDOW, "label": tr("Share desktop window"), "share": true},
+		{"id": DESKTOP_MONITOR, "label": tr("Share entire monitor"), "share": true},
 	]
 	for entry: Dictionary in installed_apps:
 		if not managed_desktop or not str(entry["id"]).begins_with("desktop-profile:"):
 			choices.append(entry)
 	return choices
+
+
+func close_label(id: int) -> String:
+	if id in desktop_monitors:
+		return "Release app"
+	if id in desktop_windows:
+		return "Stop sharing"
+	return "Close app" if id in active else "Close window"
 
 
 func launch_app_panel(id: int, app: String) -> void:
@@ -615,7 +623,7 @@ func can_switch_window(id: int) -> bool:
 func switch_window(id: int, app: String) -> void:
 	if can_switch_window(id) and not app.is_empty():
 		_command("open_on_desktop", id, {"app_id": app, "size": [capture_size.x, capture_size.y],
-			"fps": capture_rate, "choose": true})
+			"fps": capture_rate})
 
 
 func choose_app_window(id: int, token: String, window: String) -> void:

@@ -77,19 +77,32 @@ func _setup_trackpad() -> void:
 	pad.add_child(caption)
 	var tools := HFlowContainer.new()
 	stack.add_child(tools)
-	_button(tools, "App Back", func() -> void: java.panelKey(panel_index.call(), 4))
+	_button(tools, "App Back", func() -> void:
+		if output_controls.show_apps:
+			output_controls.close_menu()
+		else:
+			java.panelKey(panel_index.call(), 4)
+	)
 	var keyboard := HBoxContainer.new()
 	stack.add_child(keyboard)
 	var typing := LineEdit.new()
-	typing.placeholder_text = "Text for the focused app field"
+	typing.placeholder_text = "Type text or search apps"
 	typing.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	typing.max_length = 160
 	keyboard.add_child(typing)
-	_button(keyboard, "Send text", func() -> void:
-		if not typing.text.is_empty():
+	typing.text_changed.connect(func(text: String) -> void:
+		if output_controls.is_launching():
+			output_controls.set_search(text)
+	)
+	output_controls.menu_closed.connect(typing.clear)
+	var submit := func() -> void:
+		if output_controls.is_launching():
+			output_controls.activate()
+		elif not output_controls.show_apps and not typing.text.is_empty():
 			java.panelText(panel_index.call(), typing.text)
 			typing.clear()
-	)
+	typing.text_submitted.connect(func(_text: String) -> void: submit.call())
+	_button(keyboard, "Send text", submit)
 
 
 func app_entries() -> Array:
