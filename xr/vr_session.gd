@@ -2,6 +2,7 @@ extends Node
 ## Render the workspace through OpenXR while keeping the desktop viewport independent.
 
 signal changed(active: bool, message: String)
+signal recentered
 
 const VrControls = preload("res://xr/vr_controls.gd")
 const HOLD_SECONDS := 0.7
@@ -100,6 +101,10 @@ func _session_lost() -> void:
 	stop("OpenXR session ended. Returned to desktop mode.")
 
 
+func head_basis() -> Basis:
+	return controls.headset.global_basis if is_instance_valid(controls) else Basis.IDENTITY
+
+
 func recenter() -> void:
 	wants_recenter = true
 	# The runtime can announce a new reference space before updating the head pose.
@@ -129,6 +134,7 @@ func _process(delta: float) -> void:
 		if previous < HOLD_SECONDS and held[i] >= HOLD_SECONDS:
 			wants_recenter = true
 
+	var turned := recenter_frames == 0 and wants_recenter
 	if recenter_frames > 0:
 		recenter_frames -= 1
 	elif wants_recenter:
@@ -137,6 +143,8 @@ func _process(delta: float) -> void:
 	var correction := rotation_only_origin(head.origin, yaw)
 	origin.transform = correction
 	XRServer.world_origin = correction
+	if turned:
+		recentered.emit()
 
 
 static func recentered_yaw(head: Basis, previous: Basis) -> Basis:

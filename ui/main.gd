@@ -157,6 +157,7 @@ func _ready() -> void:
 		vr.adapter = displays
 		add_child(vr)
 		vr.changed.connect(_vr_changed)
+		vr.recentered.connect(func() -> void: workspace.keep_view = true)
 		vr_button.text = "Enter VR"
 		vr_button.pressed.connect(_toggle_vr)
 		header.add_child(vr_button)
@@ -288,6 +289,7 @@ func _workspace_action(action: String, index: int) -> void:
 			if index >= 0 and index < panel_ids.size():
 				displays.switch_window(panel_ids[index], str(window_sources[index].get("app", "")))
 		"maximize": _toggle_zoom(index)
+		"follow": _toggle_follow(index)
 		"profiles": _open_profiles()
 		"reset": _reset_layout()
 		"spacing": _set_spacing(clampf(spacing + index, 42, 67))
@@ -386,7 +388,8 @@ func _present_desktop() -> void:
 		desktop_output.present(scene, desktop_screens.selected)
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	workspace.update_follow(_view_basis(), delta)
 	_restore_next_app()
 	if _driver_tracking_enabled():
 		_poll_driver_pose()
@@ -401,6 +404,17 @@ func _process(_delta: float) -> void:
 	if simulator.elapsed - last_status_time >= 0.25:
 		last_status_time = simulator.elapsed
 		_update_status()
+
+
+func _view_basis() -> Basis:
+	return vr.head_basis() if vr != null and vr.active else workspace.camera.global_basis
+
+
+func _toggle_follow(index: int) -> void:
+	if index < 0 or index >= panel_ids.size():
+		return
+	workspace.follow(-1 if workspace.followed() == index else index, _view_basis())
+	save_timer.start()
 
 
 func _driver_tracking_enabled() -> bool:
@@ -563,6 +577,7 @@ func _reset_layout() -> void:
 	spacing = 47.0
 	workspace.set_spacing(spacing)
 	workspace.reset_layout()
+	workspace.follow(-1)
 	_save_layout()
 
 
@@ -691,6 +706,11 @@ func _load_layout() -> void:
 		var values: Variant = config.get_value("panels", str(saved_indexes[index]), PackedFloat32Array())
 		if values is PackedFloat32Array:
 			workspace.set_layout(index, values)
+	var following: Variant = config.get_value("workspace", "follow", -1)
+	if following is int and saved_indexes.has(following):
+		workspace.follow(saved_indexes.find(following), _view_basis())
+		var anchor: Variant = config.get_value("workspace", "follow_anchor", Vector2.ZERO)
+		workspace.follow_anchor = anchor if anchor is Vector2 and anchor.is_finite() else Vector2.ZERO
 
 
 func _restore_next_app() -> void:
@@ -831,6 +851,8 @@ func _write_layout(path: String) -> void:
 	config.set_value("workspace", "spacing", spacing)
 	config.set_value("workspace", "panel_count", workspace.panels.size())
 	config.set_value("workspace", "layout_slots", workspace.layout_slots)
+	config.set_value("workspace", "follow", workspace.followed())
+	config.set_value("workspace", "follow_anchor", workspace.follow_anchor)
 	for index in range(workspace.panels.size()):
 		var layout: PackedFloat32Array = zoomed_layout if panel_ids[index] == zoomed_id else workspace.layouts[index]
 		config.set_value("panels", str(index), layout)
