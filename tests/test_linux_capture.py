@@ -1,5 +1,6 @@
 """Offline coverage of panel pacing, the saved KDE permission and window choice."""
 
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -29,7 +30,9 @@ def delivered(fps, arrivals):
 class PacingTests(unittest.TestCase):
     def test_reaches_the_selected_rate(self):
         for source in (60, 120, 144):
-            for fps in (20, 30, 60):
+            for fps in (20, 30, 60, 120):
+                if fps > source:
+                    continue
                 # Ten seconds with up to 2 ms of alternating jitter.
                 arrivals = [100 + i / source + (i % 3 - 1) * 0.002 for i in range(source * 10)]
                 self.assertAlmostEqual(delivered(fps, arrivals), fps * 10, delta=fps * 0.2,
@@ -40,6 +43,29 @@ class PacingTests(unittest.TestCase):
         pacer.accept(100)
         pacer.accept(200)
         self.assertGreater(pacer.wait(200.001), 0)
+
+
+class ConvertTests(unittest.TestCase):
+    def test_only_changed_bands_are_converted(self):
+        panel = panel_host.Panel.__new__(panel_host.Panel)
+        size = panel_host.BANDS * 8
+        panel.bands = [b""] * panel_host.BANDS
+        panel.pixels = bytearray(b"\xff" * size)
+        source = ctypes.create_string_buffer(bytes(index % 251 for index in range(size)), size)
+        address = ctypes.addressof(source)
+
+        def expected():
+            raw = source.raw
+            return b"".join(bytes((raw[i + 2], raw[i + 1], raw[i], 255)) for i in range(0, size, 4))
+
+        self.assertTrue(panel.convert(address))
+        self.assertEqual(bytes(panel.pixels), expected())
+        self.assertFalse(panel.convert(address))
+        first = panel.bands[0]
+        source[size - 2] = 77
+        self.assertTrue(panel.convert(address))
+        self.assertEqual(bytes(panel.pixels), expected())
+        self.assertIs(panel.bands[0], first)
 
 
 class FakeGLib:
