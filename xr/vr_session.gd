@@ -17,6 +17,7 @@ var yaw := Basis.IDENTITY
 var wants_recenter := true
 var recenter_frames := 0
 var first_pose_deadline := 0
+var desktop_vsync := -1
 
 
 func _ready() -> void:
@@ -75,6 +76,9 @@ func stop(message: String = "") -> void:
 	if not active:
 		return
 	active = false
+	if desktop_vsync >= 0:
+		DisplayServer.window_set_vsync_mode(desktop_vsync as DisplayServer.VSyncMode)
+		desktop_vsync = -1
 	if is_instance_valid(controls):
 		controls.cancel_input()
 	set_process(false)
@@ -114,6 +118,9 @@ func _process(delta: float) -> void:
 		return
 	if first_pose_deadline > 0:
 		first_pose_deadline = 0
+		# The headset sets the pace now. A 60 Hz monitor must not hold it back.
+		desktop_vsync = DisplayServer.window_get_vsync_mode()
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 		changed.emit(true, "VR active · Hold A or X to recenter.")
 	var head := pose.get_adjusted_transform()
 	for i in range(controllers.size()):

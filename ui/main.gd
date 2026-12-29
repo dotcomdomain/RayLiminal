@@ -236,6 +236,11 @@ func _setup_capture(row: Container) -> void:
 	rate.tooltip_text = "Capture frame rate for new app windows"
 	row.add_child(resolution)
 	row.add_child(rate)
+	var note := Label.new()
+	note.text = displays.high_rate_note()
+	note.theme_type_variation = &"QuietLabel"
+	note.visible = displays.capture_rate > 60
+	row.add_child(note)
 	displays.capture_size = DisplayPanels.CAPTURE_SIZES[resolution.selected]
 	displays.capture_rate = DisplayPanels.CAPTURE_RATES[rate.selected]
 	resolution.item_selected.connect(func(index: int) -> void:
@@ -245,6 +250,7 @@ func _setup_capture(row: Container) -> void:
 	)
 	rate.item_selected.connect(func(index: int) -> void:
 		displays.capture_rate = DisplayPanels.CAPTURE_RATES[index]
+		note.visible = displays.capture_rate > 60
 		preferences.set_value("capture", "fps", displays.capture_rate)
 		preferences.save("user://capture.cfg")
 	)

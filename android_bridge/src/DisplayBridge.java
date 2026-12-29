@@ -107,7 +107,7 @@ public final class DisplayBridge {
         this.activity = activity;
         manager = (DisplayManager) activity.getSystemService(Context.DISPLAY_SERVICE);
         serviceArgs = new Shizuku.UserServiceArgs(new ComponentName(activity, PanelService.class))
-                .tag("rayliminal-panels").processNameSuffix("panel-service").version(5).daemon(false);
+                .tag("rayliminal-panels").processNameSuffix("panel-service").version(6).daemon(false);
         Shizuku.addRequestPermissionResultListener(permission);
     }
 
@@ -342,7 +342,7 @@ public final class DisplayBridge {
             calls.execute(() -> {
                 String failure;
                 try {
-                    if (next != previous) next.displayId = host.createPanel(index, next.reader.getSurface(), next.width, next.height);
+                    if (next != previous) next.displayId = host.createPanel(index, next.reader.getSurface(), next.width, next.height, next.fps);
                     failure = host.launch(index, next.displayId, packageName);
                 } catch (Exception error) {
                     failure = describe(error);

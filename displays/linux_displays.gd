@@ -380,6 +380,12 @@ func launch_app_panel(id: int, app: String) -> void:
 		_command("launch", id, capture)
 
 
+func high_rate_note() -> String:
+	if managed_desktop:
+		return "Plasma limits app windows to 60 FPS. Shared monitors and windows can reach 120."
+	return "App windows get as close to 120 FPS as this computer allows. A lower resolution helps."
+
+
 func has_launch_failed(id: int) -> bool:
 	return pid <= 0 or id in failed_launches
 

@@ -119,6 +119,10 @@ func is_live_panel(id: int) -> bool:
 	return java != null and java.isAppPanel(id)
 
 
+func high_rate_note() -> String:
+	return "120 FPS needs Android 14 or newer and a phone screen running at 120 Hz."
+
+
 func has_launch_failed(id: int) -> bool:
 	return java != null and java.hasLaunchFailed(id)
 

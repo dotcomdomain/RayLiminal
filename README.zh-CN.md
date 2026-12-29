@@ -47,7 +47,7 @@ USB 适配器负责访问设备并开启或关闭 IMU 数据流。`tracking/rayn
 
 协议参考资料包括采用 MIT 许可证的 [RayNeo USB SDK](https://github.com/wheaney/RayNeo-Air-3S-Pro-OpenVR)、[DroidDeck 的 Android USB 实现说明](https://github.com/Droid-Deck/DroidDeck/blob/main/docs/third-party/rayneo/README.md)和 [XR Linux Driver 的机型与坐标轴映射](https://github.com/wheaney/XRLinuxDriver/blob/main/src/devices/rayneo.c)。原生适配器和共用滤波器均在 RayLiminal 中实现。
 
-应用会在自己的窗口中打开，无需先添加空白面板。可通过窗口标题栏移动、最大化、还原或关闭窗口，并拖动右下角调整大小。新窗口默认以 1920 × 1080、60 FPS 捕获，可在主界面设置，也可选择 20 或 30 FPS。窗口工具可保存及载入命名工作区。Linux 还可使用系统对话框分享整个显示器。
+应用会在自己的窗口中打开，无需先添加空白面板。可通过窗口标题栏移动、最大化、还原或关闭窗口，并拖动右下角调整大小。新窗口默认以 1920 × 1080、60 FPS 捕获，可在主界面设置，也可选择 20、30 或 120 FPS。Plasma 的虚拟显示器以 60 Hz 运行，因此应用窗口最高为 60 FPS，分享的显示器或窗口可达到 120。在 Android 上，120 FPS 需要 Android 14 和以 120 Hz 运行的手机屏幕。窗口工具可保存及载入命名工作区。Linux 还可使用系统对话框分享整个显示器。
 
 ## 原生 VR 模式
 
