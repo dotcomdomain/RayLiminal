@@ -3,12 +3,6 @@ msgstr ""
 "Language: zh_CN\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 
-msgid "%d Hz mock"
-msgstr "模拟 %d Hz"
-
-msgid "%d simulated samples · %d FPS"
-msgstr "%d 个模拟样本 · %d FPS"
-
 msgid "%s opened on Android display %s."
 msgstr "已打开 %s（Android 显示器 %s）。"
 
@@ -207,9 +201,6 @@ msgstr "本地图片"
 msgid "Looking for RayNeo glasses…"
 msgstr "正在查找 RayNeo 眼镜…"
 
-msgid "Motion sweep"
-msgstr "模拟头部转动"
-
 msgid "Native Android bridge unavailable"
 msgstr "Android 原生接口不可用"
 
@@ -245,9 +236,6 @@ msgstr "选择一个面板，然后输入 X11 应用命令。"
 
 msgid "Pitch °"
 msgstr "俯仰 °"
-
-msgid "Pose source     Simulation"
-msgstr "姿态来源　模拟"
 
 msgid "Present 3D scene"
 msgstr "输出 3D 场景"

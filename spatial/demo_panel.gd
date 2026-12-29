@@ -50,7 +50,7 @@ func _draw_editor(font: Font, _accent: Color) -> void:
 
 func _draw_activity(font: Font, accent: Color) -> void:
 	draw_string(font, Vector2(40, 135), tr("Display status"), HORIZONTAL_ALIGNMENT_LEFT, -1, 38)
-	var items := ["Pose source     Simulation", "Spatial layout", "Output             Preview window"]
+	var items := ["Spatial layout", "Output             Preview window"]
 	for i in range(items.size()):
 		var y := 169 + i * 106
 		draw_rect(Rect2(40, y, 880, 85), Color("#222d3e"))
