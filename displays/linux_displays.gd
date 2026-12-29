@@ -626,6 +626,15 @@ func switch_window(id: int, app: String) -> void:
 			"fps": capture_rate})
 
 
+func can_turn_window(id: int) -> bool:
+	return id in desktop_monitors
+
+
+func turn_window(id: int, portrait: bool) -> void:
+	if pid > 0 and managed_desktop:
+		_command("turn", id, {"portrait": portrait})
+
+
 func choose_app_window(id: int, token: String, window: String) -> void:
 	_command("choose_window", id, {"token": token, "window_id": window})
 

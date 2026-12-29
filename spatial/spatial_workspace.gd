@@ -74,6 +74,11 @@ func panel_size(index: int) -> Vector2:
 	return (panels[index].mesh as QuadMesh).size
 
 
+func is_portrait(index: int) -> bool:
+	var size := panel_size(index)
+	return size.y > size.x
+
+
 ## Give a window the shape of its picture, as width divided by height. Its place stays the same.
 func set_shape(index: int, ratio: float) -> void:
 	if not is_finite(ratio) or ratio <= 0.0:

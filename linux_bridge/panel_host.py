@@ -683,6 +683,11 @@ def main(instance, parent):
                         if isinstance(slot, DesktopCapture) and slot.managed:
                             data = {"id": request["window_id"], "token": request["token"]}
                             atomic_write(slot.directory / "window-choice.json", json.dumps(data).encode())
+                    elif action == "turn":
+                        slot = slots.get(index)
+                        if isinstance(slot, DesktopCapture) and slot.managed:
+                            atomic_write(slot.directory / "turn.json", json.dumps(
+                                {"portrait": bool(request["portrait"])}).encode())
                     elif action in {"portal_pointer", "portal_key"}:
                         slot = slots.get(index)
                         if isinstance(slot, DesktopCapture) and slot.managed and slot.ready:

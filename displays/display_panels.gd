@@ -162,6 +162,15 @@ func switch_window(_id: int, _app: String) -> void:
 	pass
 
 
+## Turning a window changes the size of its display, so the app lays itself out again.
+func can_turn_window(_id: int) -> bool:
+	return false
+
+
+func turn_window(_id: int, _portrait: bool) -> void:
+	pass
+
+
 func choose_app_window(_id: int, _token: String, _window: String) -> void:
 	pass
 

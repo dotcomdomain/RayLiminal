@@ -280,6 +280,30 @@ class MonitorShapeTests(unittest.TestCase):
         self.assertEqual(asked, [(1080, 1920), (1920, 1080)])
         self.assertEqual(portal.stream_size, (1280, 720))
 
+    def test_a_window_turns_to_portrait_and_back(self):
+        monitor, workspace, portal = self.monitor((1920, 1080), 1920, 1080)
+        asked, portal.report = [], self.fail
+        monitor.source = asked.append
+        for portrait, size in ((True, (1080, 1920)), (False, (1920, 1080))):
+            monitor.turn(portrait)
+            # The old shape can still be reported once. It must not undo the request.
+            workspace.resized({"width": size[1], "height": size[0], "scale": 1.0})
+            workspace.resized({"width": size[0], "height": size[1], "scale": 1.0})
+            monitor.check_turn()
+            self.assertEqual((asked[-1], monitor.requested, monitor.turning), (size, size, None))
+        self.assertEqual(len(asked), 2)
+
+    def test_a_monitor_that_cannot_turn_stays_as_it_is(self):
+        monitor, _, portal = self.monitor((1280, 720), 1920, 1080)
+        asked, messages = [], []
+        monitor.source, portal.report = asked.append, messages.append
+        monitor.turn(True)
+        monitor.turning = 1
+        monitor.check_turn()
+        monitor.check_turn()
+        self.assertEqual(asked, [(720, 1280), (1280, 720)])
+        self.assertEqual(len(messages), 1)
+
     def test_only_our_own_monitor_is_turned(self):
         listing = ("\x1b[01;32mOutput: \x1b[0;0m1 DP-1 aaaa-1\n\tRotation: 2\n"
                    "\x1b[01;32mOutput: \x1b[0;0m2 Virtual-virtual-xdp-kde-org.app.x bbbb-2\n"

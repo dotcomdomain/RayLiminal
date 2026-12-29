@@ -222,6 +222,9 @@ func click(button: int, pressed: bool) -> void:
 			if (chrome["follow"] as Rect2).has_point(cursor):
 				adapter.workspace_action.emit("follow", index)
 				return
+			if (chrome["turn"] as Rect2).has_point(cursor):
+				adapter.workspace_action.emit("turn", index)
+				return
 			if (chrome["maximize"] as Rect2).has_point(cursor):
 				adapter.workspace_action.emit("maximize", index)
 				return
@@ -448,6 +451,9 @@ func fire_action(index: int) -> void:
 			if selected >= 0:
 				entries.push_front({"id": "follow", "label":
 					tr("Stop following my head") if adapter.workspace.followed() == selected else tr("Follow my head")})
+			if adapter.can_turn_window(id):
+				entries.push_front({"id": "turn", "label":
+					tr("Turn to landscape") if adapter.workspace.is_portrait(selected) else tr("Turn to portrait")})
 			if adapter.can_switch_window(id):
 				entries.push_front({"id": "switch_window", "label": tr("Choose another window")})
 			if vr_controls:
@@ -671,17 +677,24 @@ func _draw_titles(font: Font) -> void:
 		var close := Rect2(title.end.x - 25, title.position.y, 25, title.size.y)
 		var maximize := Rect2(close.position.x - 25, title.position.y, 25, title.size.y)
 		var follow := Rect2(maximize.position.x - 25, title.position.y, 25, title.size.y)
+		var turn := Rect2()
+		if width >= 115 and adapter.can_turn_window(adapter.panel_ids[i]):
+			turn = Rect2(follow.position.x - 25, title.position.y, 25, title.size.y)
 		var resize := Rect2(corner + Vector2(2, 2), Vector2(18, 18))
 		if _covered(title.get_center(), i, depths) or _covered(close.get_center(), i, depths):
 			continue
-		title_bars.push_front({"title": title, "close": close, "maximize": maximize, "follow": follow, "resize": resize, "index": i,
+		title_bars.push_front({"title": title, "close": close, "maximize": maximize, "follow": follow, "turn": turn, "resize": resize, "index": i,
 			"depth": depths[i]})
 		draw_rect(title, INK)
 		draw_string(font, title.position + Vector2(7, 17), adapter.window_title.call(adapter.panel_ids[i]),
-			HORIZONTAL_ALIGNMENT_LEFT, width - 85, 14, TEXT)
+			HORIZONTAL_ALIGNMENT_LEFT, width - 85 - turn.size.x, 14, TEXT)
 		var following: bool = adapter.workspace.followed() == i
 		draw_circle(follow.get_center(), 6.0, MINT if following else TEXT, false, 1.5, true)
 		draw_circle(follow.get_center(), 3.0 if following else 1.5, MINT if following else TEXT, true, -1, true)
+		if turn.has_area():
+			# The shape that the window gets.
+			var shape := Vector2(13, 8) if adapter.workspace.is_portrait(i) else Vector2(8, 13)
+			draw_rect(Rect2(turn.get_center() - shape / 2, shape), TEXT, false, 1.5)
 		draw_string(font, maximize.position + Vector2(6, 17), "□", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, MINT)
 		draw_string(font, close.position + Vector2(6, 17), "×", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, TEXT)
 		draw_rect(resize, INK)
