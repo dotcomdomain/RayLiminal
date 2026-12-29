@@ -1,7 +1,7 @@
 extends Control
 ## Input and on-screen controls for a presented workspace.
 
-const BUTTONS := ["App", "Layout", "Open app", "Close app", "Add panel", "Delete panel", "Recenter", "Panel %d"]
+const BUTTONS := ["App", "Layout", "Open app", "Close app", "Add panel", "Delete panel", "Recenter", "Panel %d", "Panel tools"]
 const MINT := Color("#36ecc7")
 const INK := Color("#0d151e")
 const TEXT := Color("#e8edf2")
@@ -10,7 +10,11 @@ var camera: Camera3D
 var cursor := Vector2.ZERO
 var arranging := false
 var show_apps := false
+var showing_tools := false
+var looking := false
 var entries: Array = []
+var window_choice: Dictionary = {}
+var handled_choice := ""
 var first_app := 0
 var buttons: Array[Rect2] = []
 var app_rows: Array[Rect2] = []
@@ -34,6 +38,19 @@ func _ready() -> void:
 func _process(_delta: float) -> void:
 	if not visible or not is_instance_valid(adapter):
 		return
+	var pending: Dictionary = adapter.pending_window_choice()
+	if pending.is_empty() or pending.get("token") != handled_choice:
+		if pending != window_choice:
+			if window_choice.is_empty() and not pending.is_empty():
+				cancel_drag()
+			window_choice = pending
+			showing_tools = false
+			show_apps = not pending.is_empty()
+			if show_apps:
+				entries = pending["entries"].duplicate()
+				entries.append({"id": "", "label": tr("Cancel")})
+				first_app = 0
+			queue_redraw()
 	var current: String = adapter.output_status() if Time.get_ticks_msec() < show_status_until else ""
 	if current != message:
 		message = current
@@ -59,7 +76,9 @@ func set_cursor(point: Vector2) -> void:
 	cursor = point.clamp(Vector2.ZERO, size - Vector2.ONE)
 	var delta := cursor - old
 	started = true
-	if dragging != 0 and captured_id in adapter.panel_ids:
+	if looking:
+		adapter.look_requested.emit(delta * 0.22)
+	elif dragging != 0 and captured_id in adapter.panel_ids:
 		if arranging:
 			_adjust_panel(adapter.panel_ids.find(captured_id), delta)
 		else:
@@ -98,12 +117,23 @@ func handle_event(event: InputEvent) -> bool:
 		elif not event.echo and event.keycode == KEY_F3:
 			fire_action(6)
 		elif event.keycode == KEY_ESCAPE and show_apps:
-			show_apps = false
-			queue_redraw()
+			if window_choice.is_empty():
+				show_apps = false
+				queue_redraw()
+			else:
+				_select_window("")
 		elif event.keycode == KEY_ESCAPE and arranging:
 			toggle_mode()
-		elif not arranging and not show_apps:
-			return adapter.send_key(event, true)
+		elif not arranging and not show_apps and adapter.send_key(event, true):
+			return true
+		elif not show_apps and not adapter.is_live_panel(adapter.panel_index.call()):
+			var direction: Vector2 = {
+				KEY_A: Vector2(4, 0), KEY_D: Vector2(-4, 0),
+				KEY_W: Vector2(0, 4), KEY_S: Vector2(0, -4),
+			}.get(event.physical_keycode, Vector2.ZERO)
+			if direction == Vector2.ZERO:
+				return false
+			adapter.look_requested.emit(direction)
 		else:
 			return false
 		return true
@@ -112,6 +142,8 @@ func handle_event(event: InputEvent) -> bool:
 
 func click(button: int, pressed: bool) -> void:
 	if not pressed:
+		if button == MOUSE_BUTTON_LEFT:
+			looking = false
 		if dragging == button:
 			cancel_drag()
 		return
@@ -124,14 +156,25 @@ func click(button: int, pressed: bool) -> void:
 		if button == MOUSE_BUTTON_LEFT:
 			for i in range(app_rows.size()):
 				if app_rows[i].has_point(cursor):
-					adapter.launch_app_panel(adapter.panel_index.call(), entries[first_app + i]["id"])
-					show_status_until = Time.get_ticks_msec() + 6000
-					show_apps = false
+					var id: String = entries[first_app + i]["id"]
+					if showing_tools:
+						var option: Dictionary = entries[first_app + i]
+						var value: int = adapter.panel_ids.find(adapter.panel_index.call())
+						adapter.workspace_action.emit(id, option.get("value", value))
+						show_apps = false
+						showing_tools = false
+					elif window_choice.is_empty():
+						adapter.launch_app_panel(adapter.panel_index.call(), id)
+						show_status_until = Time.get_ticks_msec() + 12000
+						show_apps = false
+					else:
+						_select_window(id)
 					break
 		queue_redraw()
 		return
 	var hit := _hit()
 	if hit.z < 0:
+		looking = button == MOUSE_BUTTON_LEFT
 		return
 	adapter.workspace_action.emit("select", int(hit.z))
 	if not arranging and not adapter.is_live_panel(adapter.panel_index.call()):
@@ -146,10 +189,20 @@ func click(button: int, pressed: bool) -> void:
 
 
 func cancel_drag() -> void:
+	looking = false
 	if dragging != 0 and not arranging and last_hit.z >= 0:
 		adapter.finish_output_gesture(start_hit, last_hit, dragging, Time.get_ticks_msec() - pressed_at)
 	dragging = 0
 	captured_id = -1
+
+
+func _select_window(id: String) -> void:
+	handled_choice = window_choice["token"]
+	adapter.choose_app_window(int(window_choice["panel"]), handled_choice, id)
+	window_choice.clear()
+	show_apps = false
+	show_status_until = Time.get_ticks_msec() + 8000
+	queue_redraw()
 
 
 func scroll(steps: int, depth := false) -> void:
@@ -172,6 +225,8 @@ func scroll(steps: int, depth := false) -> void:
 
 
 func toggle_mode() -> void:
+	if not window_choice.is_empty():
+		return
 	cancel_drag()
 	arranging = not arranging
 	show_apps = false
@@ -179,6 +234,8 @@ func toggle_mode() -> void:
 
 
 func fire_action(index: int) -> void:
+	if not window_choice.is_empty():
+		return
 	var id: int = adapter.panel_index.call()
 	var selected: int = adapter.panel_ids.find(id)
 	match index:
@@ -187,7 +244,8 @@ func fire_action(index: int) -> void:
 				toggle_mode()
 		2:
 			cancel_drag()
-			show_apps = not show_apps
+			show_apps = not show_apps or showing_tools
+			showing_tools = false
 			if show_apps:
 				entries = adapter.app_entries()
 				first_app = 0
@@ -209,6 +267,18 @@ func fire_action(index: int) -> void:
 			cancel_drag()
 			if not adapter.panel_ids.is_empty():
 				adapter.workspace_action.emit("select", (selected + 1) % adapter.panel_ids.size())
+		8:
+			cancel_drag()
+			show_apps = not show_apps or not showing_tools
+			showing_tools = show_apps
+			first_app = 0
+			entries = [
+				{"id": "image", "label": tr("Open image")},
+				{"id": "demo", "label": tr("Demo")},
+				{"id": "spacing", "label": tr("Increase panel spacing"), "value": 1},
+				{"id": "spacing", "label": tr("Decrease panel spacing"), "value": -1},
+				{"id": "reset", "label": tr("Reset layout")},
+			]
 	queue_redraw()
 
 
@@ -260,7 +330,7 @@ func _draw() -> void:
 	for i in range(BUTTONS.size()):
 		var rect := Rect2(left + i * (cell + gap), size.y - 49, cell, 37)
 		buttons.append(rect)
-		var chosen := i == (1 if arranging else 0) or (i == 2 and show_apps)
+		var chosen := i == (1 if arranging else 0) or (show_apps and i == (8 if showing_tools else 2))
 		var hover := rect.has_point(cursor) and started
 		draw_rect(rect, MINT if chosen else (INK.lightened(0.25) if hover else INK))
 		var label: String = tr(BUTTONS[i])
@@ -273,6 +343,11 @@ func _draw() -> void:
 		var app_width := minf(size.x - 20, 460)
 		var menu_left := (size.x - app_width) / 2.0
 		var menu_top := size.y - 60 - maxi(1, count) * 36
+		if not window_choice.is_empty():
+			var heading := Rect2(menu_left, menu_top - 32, app_width, 32)
+			draw_rect(heading, INK)
+			draw_string(font, heading.position + Vector2(10, 22), tr("Choose a window"),
+				HORIZONTAL_ALIGNMENT_LEFT, heading.size.x - 20, 16, TEXT)
 		if count == 0:
 			draw_rect(Rect2(menu_left, menu_top, app_width, 36), INK)
 			draw_string(font, Vector2(menu_left + 10, menu_top + 23), tr("No launchable apps found"))
@@ -280,7 +355,9 @@ func _draw() -> void:
 			var row := Rect2(menu_left, menu_top + i * 36, app_width, 36)
 			app_rows.append(row)
 			draw_rect(row, INK.lightened(0.25) if row.has_point(cursor) else INK)
-			draw_string(font, row.position + Vector2(10, 23), entries[first_app + i]["label"],
+			var entry: Dictionary = entries[first_app + i]
+			var label: String = tr(entry["label"]) if entry.get("translate", false) else entry["label"]
+			draw_string(font, row.position + Vector2(10, 23), label,
 				HORIZONTAL_ALIGNMENT_LEFT, row.size.x - 20, 16, TEXT)
 	if not show_apps and not message.is_empty():
 		var banner := Rect2(left, size.y - 83, width, 30)
@@ -290,3 +367,9 @@ func _draw() -> void:
 	if started and draw_cursor:
 		draw_circle(cursor, 6.0, INK, true, -1, true)
 		draw_circle(cursor, 4.0, MINT, true, -1, true)
+
+
+func show_routed_cursor(point: Vector2) -> void:
+	cursor = point
+	started = true
+	queue_redraw()

@@ -8,5 +8,10 @@ staging="$(mktemp -d)"
 trap 'rm -rf -- "$staging"' EXIT
 
 "${GODOT_BIN:-godot}" --headless --path "$project_dir" --export-release "Linux x86_64" "$staging/RayLiminal.x86_64"
-cp -- "$project_dir"/linux_bridge/{setup-linux.sh,panel_host.py,70-rayliminal.rules} "$project_dir/assets/OFL-RayLiminalSansSC.txt" "$staging/"
-tar -czf "$out" -C "$staging" RayLiminal.x86_64 setup-linux.sh panel_host.py 70-rayliminal.rules OFL-RayLiminalSansSC.txt
+cp -- "$project_dir/linux_bridge/70-rayliminal.rules" "$project_dir/assets/OFL-RayLiminalSansSC.txt" "$staging/"
+if [[ -n "${KWIN_EFFECT_BUILD:-}" ]]; then
+    cp -- "$KWIN_EFFECT_BUILD/rayliminal-pointer.so" "$staging/"
+    kwin_wayland --version 2>/dev/null | awk '/^kwin / { print $2 }' >"$staging/kwin-version.txt"
+    test -s "$staging/kwin-version.txt"
+fi
+tar -czf "$out" -C "$staging" .

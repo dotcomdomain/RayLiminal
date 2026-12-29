@@ -7,6 +7,15 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 as_root() {
     if (( EUID == 0 )); then
         "$@"
+    elif [[ "${RAYLIMINAL_GUI_SETUP:-}" == 1 ]]; then
+        if ! command -p -v pkexec >/dev/null; then
+            echo 'Graphical setup requires the polkit pkexec command.' >&2
+            return 1
+        fi
+        local executable
+        executable="$(command -p -v "$1")"
+        shift
+        command -p pkexec "$executable" "$@"
     else
         sudo -- "$@"
     fi
@@ -18,29 +27,40 @@ has_python() {
 
 install_packages() {
     local scope="$1"
-    local -a manager tracking panels
+    local -a manager tracking panels desktop_windows
     if command -v apt-get >/dev/null; then
         manager=(apt-get install)
         tracking=(python3)
         panels=(xvfb libx11-6 libxtst6 openbox)
+        desktop_windows=(python3-gi gir1.2-gstreamer-1.0 gstreamer1.0-plugins-base gstreamer1.0-pipewire)
     elif command -v dnf >/dev/null; then
         manager=(dnf install)
         tracking=(python3)
         panels=(xorg-x11-server-Xvfb libX11 libXtst openbox)
+        desktop_windows=(python3-gobject gstreamer1-plugins-base pipewire-gstreamer)
     elif command -v pacman >/dev/null; then
         manager=(pacman -S --needed)
         tracking=(python)
         panels=(xorg-server-xvfb libx11 libxtst openbox)
+        desktop_windows=(python-gobject gst-plugins-base gst-plugin-pipewire)
     else
         echo 'Install Python 3.8+ and any missing app-panel libraries with your package manager.' >&2
         return 1
     fi
 
-    if [[ "$scope" == panels ]]; then
-        as_root "${manager[@]}" "${tracking[@]}" "${panels[@]}"
-    else
-        as_root "${manager[@]}" "${tracking[@]}"
+    if [[ "${RAYLIMINAL_GUI_SETUP:-}" == 1 ]]; then
+        if [[ "${manager[0]}" == pacman ]]; then
+            manager+=(--noconfirm)
+        else
+            manager+=(-y)
+        fi
     fi
+
+    case "$scope" in
+        panels) as_root "${manager[@]}" "${tracking[@]}" "${panels[@]}" ;;
+        desktop_windows) as_root "${manager[@]}" "${tracking[@]}" "${desktop_windows[@]}" ;;
+        *) as_root "${manager[@]}" "${tracking[@]}" ;;
+    esac
 }
 
 check_dependencies() {
@@ -81,11 +101,42 @@ setup_tracking() {
     echo 'RayLiminal USB permissions installed. Unplug the glasses and reconnect them.'
 }
 
+setup_kwin_pointer() {
+    local bundle="$1" version current plugin_dir
+    version="$(cat -- "$bundle/kwin-version.txt")"
+    current="$(kwin_wayland --version 2>/dev/null | awk '/^kwin / { print $2 }')"
+    if [[ -z "$version" || "$version" != "$current" ]]; then
+        echo "This pointer effect was built for KWin $version. Installed KWin version: ${current:-unknown}."
+        return 1
+    fi
+    if command -v qtpaths6 >/dev/null; then
+        plugin_dir="$(qtpaths6 --plugin-dir)"
+    elif [[ "$(uname -m)" == x86_64 && -d /usr/lib/x86_64-linux-gnu/qt6/plugins ]]; then
+        plugin_dir=/usr/lib/x86_64-linux-gnu/qt6/plugins
+    else
+        echo 'Could not find the Qt 6 plugin directory.'
+        return 1
+    fi
+    as_root install -D -m 0644 -- "$bundle/rayliminal-pointer.so" "$plugin_dir/kwin/effects/plugins/rayliminal-pointer.so"
+    kwriteconfig6 --file kwinrc --group Plugins --key rayliminal-pointerEnabled true
+    gdbus call --session --dest org.kde.KWin --object-path /Effects \
+        --method org.kde.kwin.Effects.loadEffect rayliminal-pointer >/dev/null
+    echo 'KDE spatial pointer installed.'
+}
+
 case "${1:-}" in
     --check) check_dependencies; exit ;;
     --tracking) setup_tracking; exit ;;
+    --kwin-pointer) setup_kwin_pointer "${2:?Expected the effect bundle directory}"; exit ;;
+    --desktop-windows)
+        if ! has_python || ! python3 "$script_dir/desktop_window.py" --check; then
+            install_packages desktop_windows
+        fi
+        python3 "$script_dir/desktop_window.py" --check
+        echo 'Linux desktop window capture dependencies are ready.'
+        exit ;;
     "") ;;
-    *) echo "Usage: $0 [--check | --tracking]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [--check | --tracking | --desktop-windows | --kwin-pointer DIRECTORY]" >&2; exit 2 ;;
 esac
 
 if check_dependencies; then

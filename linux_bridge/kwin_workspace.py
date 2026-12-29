@@ -1,0 +1,257 @@
+"""Place regular desktop applications on a portal-created KWin output."""
+
+from collections import Counter
+import json
+from pathlib import Path
+import tempfile
+import time
+import uuid
+
+
+SERVICE = "org.kde.KWin"
+SCRIPTING = "org.kde.kwin.Scripting"
+CALLBACK = "org.rayliminal.Workspace"
+CALLBACK_PATH = "/org/rayliminal/Workspace"
+VIRTUAL_PREFIX = "Virtual-virtual-xdp-kde-"
+SNAPSHOT = """
+const windows = (workspace.stackingOrder || workspace.windowList()).filter(
+    window => window.normalWindow && !window.skipTaskbar
+);
+send({
+    outputs: workspace.screens.map(output => output.name),
+    active: workspace.activeWindow ? String(workspace.activeWindow.internalId) : "",
+    windows: windows.map(window => ({
+        id: String(window.internalId),
+        desktop: String(window.desktopFileName),
+        appClass: String(window.resourceClass),
+        title: String(window.caption),
+        output: window.output ? window.output.name : ""
+    }))
+});
+"""
+MOVE = """
+const outputs = workspace.screens;
+const output = outputs.find(candidate => candidate.name === target.output);
+const window = workspace.windowList().find(candidate =>
+    candidate.normalWindow && String(candidate.internalId) === target.id);
+if (output && window) {
+    workspace.sendClientToScreen(window, output);
+    window.minimized = false;
+    if (window.maximizable) window.setMaximize(true, true);
+    workspace.activeWindow = window;
+    send(true);
+} else {
+    send(false);
+}
+"""
+
+
+class Workspace:
+    def __init__(self, portal, directory):
+        self.portal = portal
+        self.gio, self.glib, self.bus = portal.gio, portal.glib, portal.bus
+        self.directory = directory
+
+    def call(self, path, interface, method, parameters=None, result=None, service=SERVICE):
+        reply_type = self.glib.VariantType.new(result) if result else None
+        return self.bus.call_sync(service, path, interface, method, parameters, reply_type,
+                                  self.gio.DBusCallFlags.NONE, 3000, None)
+
+    def run(self, script, target=None, on_event=None):
+        variant = self.glib.Variant
+        try:
+            owner, = self.call("/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner",
+                               variant("(s)", (SERVICE,)), "(s)", service="org.freedesktop.DBus").unpack()
+        except self.glib.Error as error:
+            raise RuntimeError("RayLiminal could not connect to the Plasma window manager.") from error
+        received = []
+        loop = self.glib.MainLoop()
+
+        def report(_bus, sender, _path, _interface, _method, parameters, invocation):
+            if sender != owner:
+                invocation.return_dbus_error("org.rayliminal.Error.InvalidSender", "Expected KWin")
+                return
+            response, = parameters.unpack()
+            invocation.return_value(None)
+            if on_event is None:
+                received.append(response)
+                loop.quit()
+            else:
+                on_event(json.loads(response))
+
+        schema = self.gio.DBusNodeInfo.new_for_xml(
+            f'<node><interface name="{CALLBACK}"><method name="Report">'
+            '<arg type="s" direction="in"/></method></interface></node>'
+        )
+        registration = self.bus.register_object(
+            CALLBACK_PATH, schema.interfaces[0], report, None, None,
+        )
+        name = "rayliminal-" + uuid.uuid4().hex if on_event is None else "rayliminal-pointer-release"
+        path = None
+        loaded = False
+        timeout = None
+        try:
+            if on_event is not None:
+                self.call("/Scripting", SCRIPTING, "unloadScript", variant("(s)", (name,)), "(b)")
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", suffix=".js",
+                                             dir=self.directory, delete=False) as file:
+                path = Path(file.name)
+                destination = json.dumps(self.bus.get_unique_name())
+                file.write(f'const send = value => callDBus({destination}, "{CALLBACK_PATH}", '
+                           f'"{CALLBACK}", "Report", JSON.stringify(value));\n')
+                file.write("const target = " + json.dumps(target) + ";\n")
+                file.write(script)
+            script_id, = self.call("/Scripting", SCRIPTING, "loadScript",
+                                   variant("(ss)", (str(path), name)), "(i)").unpack()
+            if script_id < 0:
+                raise RuntimeError("KWin could not load RayLiminal's window-placement script.")
+            loaded = True
+            self.call(f"/Scripting/Script{script_id}", "org.kde.kwin.Script", "run")
+
+            def expire():
+                loop.quit()
+                return self.glib.SOURCE_CONTINUE
+
+            if on_event is None:
+                timeout = self.glib.timeout_add_seconds(3, expire)
+            self.portal.waiter = loop
+            loop.run()
+            if on_event is not None:
+                return None
+            if not received:
+                raise RuntimeError("KWin did not finish the window-placement request.")
+            return json.loads(received[0])
+        finally:
+            self.portal.waiter = None
+            if timeout is not None:
+                self.glib.source_remove(timeout)
+            if loaded:
+                try:
+                    self.call("/Scripting", SCRIPTING, "unloadScript", variant("(s)", (name,)), "(b)")
+                except self.glib.Error:
+                    pass
+            self.bus.unregister_object(registration)
+            if path is not None:
+                path.unlink(missing_ok=True)
+
+    def snapshot(self):
+        return self.run(SNAPSHOT)
+
+    def new_output(self, previous):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and not self.portal.cancelled and not self.portal.closed:
+            current = self.snapshot()
+            added = [name for name in current["outputs"]
+                     if name.startswith(VIRTUAL_PREFIX) and name not in previous]
+            if len(added) == 1:
+                return added[0]
+            if len(added) > 1:
+                break
+            time.sleep(0.15)
+        raise RuntimeError("RayLiminal could not identify the new Plasma virtual monitor.")
+
+    def place(self, application, output):
+        desktop_id = Path(application.get_filename()).stem
+        startup_class = application.get_startup_wm_class()
+        binary = Path(application.get_executable()).name
+        class_ids = {desktop_id.casefold(), desktop_id.rsplit(".", 1)[-1].casefold()}
+        if startup_class:
+            class_ids.add(startup_class.casefold())
+        if binary not in {"env", "flatpak", "snap", "sh", "bash"}:
+            class_ids.add(binary.casefold())
+        snapshot = self.snapshot()
+        previous_ids = {window["id"] for window in snapshot["windows"]}
+        choices = matching_windows(snapshot, desktop_id, class_ids, output)
+        new_window = next((action for action in application.list_actions()
+                           if action.casefold().replace("-", "") == "newwindow"), None)
+        window = self.choose_window(choices, allow_new=True) if choices else None
+        requested_new = window == "new"
+        if window is None or requested_new:
+            if requested_new and new_window:
+                application.launch_action(new_window, None)
+            elif requested_new and binary in {"dolphin", "firefox", "firefox-esr"}:
+                self.gio.Subprocess.new([application.get_executable(), "--new-window"],
+                                        self.gio.SubprocessFlags.NONE)
+            elif not application.launch([], None):
+                raise RuntimeError("The desktop could not launch the selected app.")
+            window = None
+            deadline = time.monotonic() + 12
+            while time.monotonic() < deadline and not self.portal.cancelled and not self.portal.closed:
+                time.sleep(0.25)
+                choices = matching_windows(self.snapshot(), desktop_id, class_ids, output)
+                if requested_new:
+                    choices = [candidate for candidate in choices if candidate["id"] not in previous_ids]
+                if choices:
+                    window = choices[0] if len(choices) == 1 else self.choose_window(choices)
+                    break
+            if requested_new and window is None:
+                raise RuntimeError("The app reused its existing window. Open a new window in the app first.")
+        if window is None:
+            raise RuntimeError("RayLiminal could not match the app's window. If it opened on the desktop, it is still running there.")
+        if not self.run(MOVE, {"id": window["id"], "output": output}):
+            raise RuntimeError("The app window or its virtual monitor closed before it could be moved.")
+
+
+    def choose_window(self, windows, allow_new=False):
+        token = uuid.uuid4().hex
+        choices = self.directory / "window-choices.json"
+        choice = self.directory / "window-choice.json"
+        pending = choices.with_suffix(".tmp")
+        labels = [window["title"] or window["appClass"] for window in windows]
+        counts = Counter(labels)
+        duplicates = Counter()
+        entries = []
+        for window, label in zip(windows, labels):
+            if counts[label] > 1:
+                duplicates[label] += 1
+                label = f"{label} · {duplicates[label]}"
+            entries.append({"id": window["id"], "label": label})
+        if allow_new:
+            entries.append({"id": "new", "label": "Open new window", "translate": True})
+        pending.write_text(json.dumps({"token": token, "entries": entries}))
+        pending.replace(choices)
+        deadline = time.monotonic() + 120
+        try:
+            context = self.glib.MainContext.default()
+            while time.monotonic() < deadline and not self.portal.cancelled and not self.portal.closed:
+                while context.pending():
+                    context.iteration(False)
+                if choice.exists():
+                    answer = json.loads(choice.read_text())
+                    choice.unlink()
+                    if answer["token"] == token:
+                        if allow_new and answer["id"] == "new":
+                            return "new"
+                        for window in windows:
+                            if answer["id"] == window["id"]:
+                                return window
+                        break
+                time.sleep(0.05)
+            raise RuntimeError("Window selection cancelled.")
+        finally:
+            choices.unlink(missing_ok=True)
+
+
+def matching_windows(snapshot, desktop_id, class_ids, output):
+    desktop_id = desktop_id.casefold()
+    matches = []
+    for window in reversed(snapshot["windows"]):
+        # A window already assigned to another panel belongs to that panel.
+        if window["output"].startswith(VIRTUAL_PREFIX) and window["output"] != output:
+            continue
+        desktop = Path(window["desktop"]).name.casefold()
+        if desktop.endswith(".desktop"):
+            desktop = desktop[:-8]
+        if desktop == desktop_id:
+            match = 4
+        elif window["appClass"].casefold() in class_ids:
+            match = 2
+        else:
+            continue
+        matches.append((match, window["id"] == snapshot["active"], window))
+    if not matches:
+        return []
+    # Prefer the desktop file match. Include every equally strong match.
+    best = max(match for match, _, _ in matches)
+    return [window for match, _, window in sorted(matches, key=lambda item: item[:2], reverse=True)
+            if match == best]

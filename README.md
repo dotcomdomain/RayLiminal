@@ -14,56 +14,40 @@ Import `project.godot` in Godot 4.5 and press F6 from the main scene or F5 from 
 godot --path .
 ```
 
-- Drag the preview with a mouse or touch to look around. On desktop, W/A/S/D also looks around.
-- Use **Recenter** or R to face the center panel again.
-- Click or tap a panel to select it. The workspace starts with one panel. Click **Add panel** to create more and select them by number in the toolbar.
-- **Open image** loads a local PNG, JPEG, or WebP into the selected panel. **Demo** restores its sample content.
-- **Edit layout** lets you drag a panel around the workspace. Use the fields to adjust its side angle, height, distance, size, yaw, pitch, and roll. WASD still controls the view while editing.
-- **Spacing** under **Edit layout** sets the starting angle between adjacent panels. Individual transforms and spacing are saved locally. **Reset layout** restores their defaults.
-- **Motion sweep** under **Settings** animates yaw, pitch, and roll with a timestamped mock pose source. Use the rate menu to try 60, 118, 120, 250, 500, or 1000 Hz. The status line shows the mock sample count and actual render FPS separately.
-- **Fullscreen** or F11 toggles fullscreen. Escape exits fullscreen.
+Choose a display and select **Present 3D scene**. Open the workspace toolbar on that display to add or arrange panels, recenter, and use **Panel tools** to load images, set spacing, or reset the layout. The main window handles display selection, tracking, and language. Use **Motion sweep** in the main window to try simulated head rotation without glasses.
 
-## Try it on an external monitor
+## Android external display
 
-Set the monitor to extended desktop, drag the app window onto it and choose **Fullscreen**. Move the view with a mouse or turn on **Motion sweep** to see perspective and the panels staying at their virtual locations. The preview produces one camera image. It can show perspective and rotation on any conventional display. It does not output separate left- and right-eye images.
-
-## Android display preview
-
-1. Select a panel in RayLiminal, then open **Displays → Start test panel**. Close the dialog. The selected panel should show a live Android clock. Repeat for other panels to exercise independent Android virtual displays.
-2. Connect a monitor or glasses to a phone with USB-C video output. Open **Displays → Refresh** and choose a display, then tap **Present on selected display**. The external screen receives the spatial scene while the phone keeps the controls. If Android only exposes mirroring, the list is empty.
-3. For real apps, start Shizuku in ADB mode as usual. Tap **Connect Shizuku**, grant RayLiminal permission, then wait for **Shizuku connected**. RayLiminal uses the running service without a separate Wireless Debugging pairing.
-4. Select a panel, choose an installed app by name, and tap **Open app**. The dialog reports whether the selected package has a task on the intended display. Android and individual apps can still reject secondary-display launches.
-5. Close the dialog and enable **App input** in the workspace toolbar. Tap or swipe directly over a live app panel in the preview. Turn off the mode to drag the view again. The dialog also has **App Back**, **Enter**, and a **Send text** field for the focused app field.
-
-Virtual panels use Android's `VirtualDisplay` with an `ImageReader`. Separate external output uses an Android `Presentation`. External output attempts one frame copy per render tick. Virtual panels consume the newest available Android frame. Actual throughput depends on the device and the cost of reading back and copying the scene. Test panels and external output work without Shizuku. Real app panels use Shizuku in ADB mode without root. RayLiminal does not change DeX settings. Disable DeX auto-start in Samsung settings if that option is available, then use the display chooser to check what Android exposes. Disconnecting the display ends its presentation. Windows still uses the ordinary desktop preview.
+Connect the glasses or monitor and select it under **Displays**. For installed apps, connect to your running Shizuku service in the same settings dialog. Open apps from the glasses toolbar. The phone’s **Trackpad** sends mouse and keyboard input to that toolbar and the selected app.
 
 ## Linux app panels
 
-Open **Displays** to check whether Linux app panels are ready. If a dependency is missing, use **Copy setup command**, run it in a terminal, then click **Check again**. The preview and external 3D scene output work without app-panel dependencies.
+Open **Displays** in RayLiminal. If **Install Linux support** appears, click it and approve the system package prompt. Select the glasses or external display and click **Present 3D scene**.
 
-From the extracted Linux archive, you can also run:
+In the glasses toolbar, choose **Open app**. On Plasma Wayland, RayLiminal creates and manages a virtual monitor inside your desktop session. If the app is already open, select a window by title or choose **Open new window**. Firefox keeps its live tabs and sign-ins. With the **RayLiminal Spatial Pointer** KWin effect enabled, move the mouse between panels and the toolbar as you would on a regular desktop. Click a panel to focus the app, then type, scroll, or drag. Closing a panel removes its virtual monitor and leaves the app running. KDE may ask for pointer permission when creating an output.
+
+Other supported Linux sessions launch apps on a private X11 display. **Attach desktop window** mirrors an existing window when supported by the system's ScreenCast portal. Input for mirrored windows stays with the desktop.
+
+
+### Plasma spatial pointer
+
+The Linux build can install the effect from **Displays → Install KDE spatial pointer**. Approve the system prompt once. Use a build that matches your KWin version. To build the effect from source against your installed development package:
 
 ```sh
-./setup-linux.sh --check
-./setup-linux.sh
+cmake -S linux_bridge/kwin_effect -B build/kwin-pointer
+cmake --build build/kwin-pointer -j2
 ```
 
-From a source checkout, use `./linux_bridge/setup-linux.sh` instead. The setup script checks Python 3.8+, Xvfb, Openbox, and the X11 and XTest libraries. It uses apt, DNF, or pacman when installation is needed and lets the package manager ask for approval. On other distributions, install the reported dependencies with your package manager. Install an X11 app such as `xterm` to test a panel. Openbox runs inside each virtual display and maximizes normal app windows when they open. Dialogs keep their own sizes.
+Install `rayliminal-pointer.so` into the Qt plugin directory under `kwin/effects/plugins`, then enable **RayLiminal Spatial Pointer** in KDE System Settings → Desktop Effects. Reopen RayLiminal's target display after enabling it.
 
-1. Pick a panel and open **Displays**. Choose an installed desktop app and click **Open app**.
-2. Enable **App input** in the workspace toolbar to click, drag, and type in the selected live panel. Turn it off to look around with the mouse. Use **Stop panel** to close the selected private display and its app.
-3. To show RayLiminal on glasses or a monitor that Linux already detects, choose it in the **Displays** menu and use **Present 3D scene**. The selected monitor gets a separate fullscreen 3D window while the controls stay in the main window. Use **Stop output** in the controls or press Escape in the output window to close it.
-
-Each live panel is a private Xvfb display. This works when RayLiminal itself is running on X11 or Wayland, as long as the launched app supports X11. These displays don't appear as monitors in GNOME or KDE, and existing windows cannot be dragged into them. Supported Chromium and Firefox launch commands get separate temporary profiles by default. Firefox launched through Snap uses the Snap’s common directory for its temporary profile and the panel’s private X11 authentication file. xterm opens with a larger font unless you supply your own font options. If an app exits early, the display menu shows the end of its log. Other single-instance apps may open an existing process elsewhere. RayLiminal removes its temporary display directories on exit.
-
-Godot handles the shared spatial layout, panel hit-testing, texture upload, and normalized input coordinates. The Linux and Android adapters handle native display creation, frame delivery, and app input.
+The effect keeps a workspace cursor, maps its position into the projected panel under it and uses KWin's own pointer and focus delivery. It keeps an active drag with the starting panel until button release. It stops routing when the presentation closes or its state expires.
 
 ## Controls in the glasses
 
-When presenting on Linux or Android, the glasses show a toolbar for **App**, **Layout**, **Open app**, **Close app**, **Add panel**, **Delete panel**, and **Recenter**. The numbered button cycles the selected panel. Choose an app in the glasses to open it on the selected panel. Scroll the list to see additional apps. **Close app** keeps the panel available, while **Delete panel** removes it and keeps the remaining panels in place.
+When presenting on Linux or Android, the glasses show a toolbar for **App**, **Layout**, **Open app**, **Close app**, **Add panel**, **Delete panel**, and **Recenter**. The numbered button cycles the selected panel. **Panel tools** handles local images, demo content, spacing, and layout reset on the target display. The desktop manager handles display selection, setup, tracking, and language settings. Choose an app in the glasses to open it on the selected panel. Scroll the list to see additional apps. **Close app** keeps the panel available, while **Delete panel** removes it and keeps the remaining panels in place.
 
 - On Linux, move the mouse onto the glasses output. In **App** mode, clicks, scrolling, and typing go to the focused app panel. In **Layout** mode, left-drag moves a panel, right-drag rotates it, the wheel resizes it, and Shift + wheel adjusts distance. F2 switches modes and F3 recenters.
-- On Android, tap **Trackpad** on the phone after starting external output. Swipe to move the cursor and tap to click. Two-finger swipes scroll in App mode and pinches resize panels in Layout mode. Tap **Drag** or **Rotate** to start a drag with the cursor, then tap the trackpad to release it. Use the trackpad’s text field or Back button as needed. Android and Shizuku permission prompts use the phone screen.
+- On Android, tap **Trackpad** on the phone after starting external output. Swipe to move the cursor and tap to click. Two-finger swipes scroll in App mode and pinches resize panels in Layout mode. Hold one finger to drag. In Layout mode, tap with two fingers to start rotating the selected panel, then tap again to release it. Use the trackpad’s text field or Back button as needed. Android and Shizuku permission prompts use the phone screen.
 
 ## RayNeo GT / GT Max head tracking
 
@@ -79,7 +63,7 @@ Protocol references include the MIT-licensed [RayNeo USB SDK](https://github.com
 
 ## Native VR mode
 
-On Linux or Windows, connect the headset to your OpenXR runtime. For WiVRn, connect to the server before starting RayLiminal. Use **Enter VR** to show the workspace in the headset while keeping the desktop controls available. A Compatibility-mode launch offers **Restart in VR** to switch to the Mobile renderer. Restarting restores the saved layout. Live app panels must be reopened after the restart. **Exit VR** stops headset rendering and leaves the desktop workspace open.
+On Linux or Windows, connect the headset to your OpenXR runtime. For WiVRn, connect to the server before starting RayLiminal. Use **Enter VR** to show the workspace in the headset while keeping the desktop controls available. In Compatibility mode, **Enter VR** asks before restarting with the Mobile renderer. Restarting restores the saved layout. Live app panels must be reopened after the restart. **Exit VR** stops headset rendering and leaves the desktop workspace open.
 
 From the Linux package:
 
@@ -91,7 +75,7 @@ From source, run `godot --path . --rendering-method mobile --xr-mode on -- --vr`
 
 ## Interface language
 
-Use the language selector under **Settings** to switch between English and 简体中文 (Simplified Chinese). The system option follows your OS language and the app saves your selection locally. Native dialogs and diagnostic details from other programs follow their own language settings.
+Use the language selector in the main window to switch between English and 简体中文 (Simplified Chinese). The system option follows your OS language and the app saves your selection locally. Native dialogs and diagnostic details from other programs follow their own language settings.
 
 Chinese interface glyphs are bundled as RayLiminal Sans SC, a subset of [Noto Sans CJK SC](https://github.com/notofonts/noto-cjk/tree/main/Sans/OTF/SimplifiedChinese) under the [SIL Open Font License](assets/OFL-RayLiminalSansSC.txt). Update the bundled subset when adding translated characters outside its coverage.
 

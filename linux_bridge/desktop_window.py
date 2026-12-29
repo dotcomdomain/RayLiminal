@@ -1,0 +1,330 @@
+#!/usr/bin/env python3
+"""Capture one user-selected desktop window through the ScreenCast portal."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import signal
+import struct
+import sys
+import time
+import uuid
+
+
+BUS_NAME = "org.freedesktop.portal.Desktop"
+OBJECT = "/org/freedesktop/portal/desktop"
+SCREENCAST = "org.freedesktop.portal.ScreenCast"
+REMOTE_DESKTOP = "org.freedesktop.portal.RemoteDesktop"
+REQUEST = "org.freedesktop.portal.Request"
+SESSION = "org.freedesktop.portal.Session"
+WINDOW_SOURCE = 2
+VIRTUAL_SOURCE = 4
+POINTER_DEVICE = 2
+CURSOR_EMBEDDED = 2
+FRAME_HEADER = struct.Struct("<I")
+
+
+def load_runtime():
+    try:
+        import gi
+
+        gi.require_version("Gst", "1.0")
+        from gi.repository import Gio, GLib, Gst
+    except (ImportError, ValueError) as error:
+        raise RuntimeError("Desktop window capture requires PyGObject and GStreamer. "
+                           "Open Displays and install Linux support.") from error
+    Gst.init(None)
+    missing = [name for name in ("pipewiresrc", "videorate", "videoconvert", "videoscale", "appsink")
+               if Gst.ElementFactory.find(name) is None]
+    if missing:
+        raise RuntimeError("Missing GStreamer plugins: " + ", ".join(missing)
+                           + ". Open Displays and install Linux support.")
+    return Gio, GLib, Gst
+
+
+class ScreenCast:
+    def __init__(self, gio, glib, interactive=False):
+        self.gio, self.glib = gio, glib
+        self.bus = gio.bus_get_sync(gio.BusType.SESSION, None)
+        self.session = None
+        self.interactive = interactive
+        self.closed_subscription = None
+        self.closed = False
+        self.cancelled = False
+        self.waiter = None
+        self.signal_source = glib.unix_signal_add(glib.PRIORITY_DEFAULT, signal.SIGTERM, self.cancel, None)
+
+    def cancel(self, _user_data):
+        self.cancelled = True
+        self.signal_source = None
+        if self.waiter:
+            self.waiter.quit()
+        return self.glib.SOURCE_REMOVE
+
+    def call(self, interface, method, parameters, signature=None, path=OBJECT):
+        value_type = self.glib.VariantType.new(signature) if signature else None
+        return self.bus.call_sync(BUS_NAME, path, interface, method, parameters,
+                                  value_type, self.gio.DBusCallFlags.NONE, 5000, None)
+
+    def request(self, interface, method, signature, arguments, options):
+        if self.cancelled:
+            raise RuntimeError("Desktop window selection cancelled.")
+        variant = self.glib.Variant
+        options = {**options, "handle_token": variant("s", "r" + uuid.uuid4().hex)}
+        loop = self.glib.MainLoop()
+        self.waiter = loop
+        response = None
+        path = None
+
+        def on_response(_bus, _sender, request_path, _interface, _signal, parameters):
+            nonlocal response
+            if request_path == path:
+                response = parameters.unpack()
+                loop.quit()
+
+        def on_timeout():
+            loop.quit()
+            return self.glib.SOURCE_CONTINUE
+
+        subscription = self.bus.signal_subscribe(
+            BUS_NAME, REQUEST, "Response", None, None,
+            self.gio.DBusSignalFlags.NONE, on_response,
+        )
+        timeout = self.glib.timeout_add_seconds(120, on_timeout)
+        try:
+            path, = self.call(interface, method, variant(signature, (*arguments, options)), "(o)").unpack()
+            loop.run()
+            if response is None:
+                try:
+                    self.call(REQUEST, "Close", None, path=path)
+                except self.glib.Error:
+                    pass
+                reason = "cancelled" if self.cancelled else "timed out"
+                raise RuntimeError(f"Desktop window selection {reason}.")
+            code, results = response
+            if code == 1:
+                raise RuntimeError("Desktop window selection cancelled.")
+            if code != 0:
+                raise RuntimeError("The desktop portal could not share the window.")
+            return results
+        finally:
+            self.waiter = None
+            self.glib.source_remove(timeout)
+            self.bus.signal_unsubscribe(subscription)
+
+    def open(self):
+        variant = self.glib.Variant
+        try:
+            properties, = self.call("org.freedesktop.DBus.Properties", "GetAll",
+                                    variant("(s)", (SCREENCAST,)), "(a{sv})").unpack()
+        except self.glib.Error as error:
+            if self.gio.DBusError.get_remote_error(error) not in {
+                "org.freedesktop.DBus.Error.InvalidArgs",
+                "org.freedesktop.DBus.Error.UnknownInterface",
+                "org.freedesktop.DBus.Error.ServiceUnknown",
+            }:
+                raise
+            raise RuntimeError("Window sharing is unavailable. On Kubuntu, log into Plasma (Wayland) "
+                               "with xdg-desktop-portal-kde installed.") from error
+        source = VIRTUAL_SOURCE if self.interactive else WINDOW_SOURCE
+        if not properties.get("AvailableSourceTypes", 0) & source:
+            raise RuntimeError("The desktop portal does not offer the requested source. On Kubuntu, use Plasma (Wayland).")
+        interface = REMOTE_DESKTOP if self.interactive else SCREENCAST
+        result = self.request(interface, "CreateSession", "(a{sv})", (),
+                              {"session_handle_token": variant("s", "s" + uuid.uuid4().hex)})
+        self.session = result["session_handle"]
+        self.closed_subscription = self.bus.signal_subscribe(
+            BUS_NAME, SESSION, "Closed", self.session, None,
+            self.gio.DBusSignalFlags.NONE, self.on_closed,
+        )
+        if self.interactive:
+            self.request(REMOTE_DESKTOP, "SelectDevices", "(oa{sv})", (self.session,),
+                         {"types": variant("u", POINTER_DEVICE)})
+        selection = {"types": variant("u", source), "multiple": variant("b", False)}
+        if not self.interactive and properties.get("AvailableCursorModes", 0) & CURSOR_EMBEDDED:
+            selection["cursor_mode"] = variant("u", CURSOR_EMBEDDED)
+        self.request(SCREENCAST, "SelectSources", "(oa{sv})", (self.session,), selection)
+        result = self.request(interface, "Start", "(osa{sv})", (self.session, ""), {})
+        streams = result.get("streams", [])
+        default_source = None if self.interactive else WINDOW_SOURCE
+        if len(streams) != 1 or streams[0][1].get("source_type", default_source) != source:
+            raise RuntimeError("The desktop portal did not return the requested window or virtual monitor.")
+        if self.interactive:
+            if not result.get("devices", 0) & POINTER_DEVICE:
+                raise RuntimeError("Pointer access was not granted for the virtual monitor.")
+        reply, fds = self.bus.call_with_unix_fd_list_sync(
+            BUS_NAME, OBJECT, SCREENCAST, "OpenPipeWireRemote",
+            variant("(oa{sv})", (self.session, {})), self.glib.VariantType.new("(h)"),
+            self.gio.DBusCallFlags.NONE, 5000, None, None,
+        )
+        return streams[0][0], fds.get(reply.unpack()[0])
+
+    def on_closed(self, *_args):
+        self.closed = True
+        if self.waiter:
+            self.waiter.quit()
+
+    def close(self):
+        if self.signal_source is not None:
+            self.glib.source_remove(self.signal_source)
+        if self.closed_subscription is not None:
+            self.bus.signal_unsubscribe(self.closed_subscription)
+        if self.session and not self.closed:
+            try:
+                self.call(SESSION, "Close", None, path=self.session)
+            except self.glib.Error:
+                pass
+
+
+def frame_pipeline(gst, source, width, height):
+    pipeline = gst.parse_launch(
+        f"{source} ! videorate drop-only=true max-rate=30 ! videoconvert ! videoscale add-borders=true ! "
+        f"video/x-raw,format=RGBA,width={width},height={height},pixel-aspect-ratio=1/1 ! "
+        "appsink name=frames max-buffers=1 drop=true sync=false"
+    )
+    return pipeline, pipeline.get_by_name("frames")
+
+
+def capture(portal, gst, directory, width, height, app_path=None):
+    workspace = None
+    if app_path:
+        from kwin_workspace import Workspace
+
+        workspace = Workspace(portal, directory)
+        previous_outputs = workspace.snapshot()["outputs"]
+    node, fd = portal.open()
+    pipeline = None
+    try:
+        pipeline, sink = frame_pipeline(
+            gst, f"pipewiresrc fd={fd} path={node} ! video/x-raw", width, height,
+        )
+        if pipeline.set_state(gst.State.PLAYING) == gst.StateChangeReturn.FAILURE:
+            raise RuntimeError("Could not start the PipeWire window stream.")
+        bus = pipeline.get_bus()
+        events = gst.MessageType.ERROR | gst.MessageType.EOS
+        context = portal.glib.MainContext.default()
+        sequence = 0
+        first_frame_deadline = time.monotonic() + 15
+        frame_path = directory / "frame.rgba"
+        pending = directory / "frame.tmp"
+        app_request = directory / "app.json"
+        app_status = directory / "app-status.json"
+        if workspace:
+            output = workspace.new_output(previous_outputs)
+            (directory / "monitor-name").write_text(output)
+            place_app(workspace, app_path, output)
+            (directory / "managed-ready").touch()
+        while not portal.cancelled and not portal.closed:
+            while context.pending():
+                context.iteration(False)
+            event = bus.pop_filtered(events)
+            if event and event.type == gst.MessageType.ERROR:
+                error, _ = event.parse_error()
+                raise RuntimeError("Window capture failed: " + error.message)
+            if event or portal.closed or portal.cancelled:
+                break
+            if workspace and app_request.exists():
+                request = app_request.with_suffix(".processing")
+                app_request.replace(request)
+                requested_path = json.loads(request.read_text())
+                request.unlink()
+                try:
+                    place_app(workspace, requested_path, output)
+                    message = "App ready. Its window is on the desktop monitor."
+                except (RuntimeError, portal.glib.Error) as error:
+                    message = str(error)
+                pending_status = app_status.with_suffix(".tmp")
+                pending_status.write_text(json.dumps(message))
+                pending_status.replace(app_status)
+            sample = sink.emit("try-pull-sample", 50 * gst.MSECOND)
+            if not sample:
+                if sequence == 0 and time.monotonic() >= first_frame_deadline:
+                    raise RuntimeError("The desktop portal approved sharing, but no window frames arrived.")
+                continue
+            buffer = sample.get_buffer()
+            if buffer.get_size() != width * height * 4:
+                raise RuntimeError("Unexpected PipeWire window frame size.")
+            sequence = (sequence % 0xFFFFFFFF) + 1
+            with pending.open("wb") as frame:
+                frame.write(FRAME_HEADER.pack(sequence))
+                frame.write(buffer.extract_dup(0, buffer.get_size()))
+            pending.replace(frame_path)
+    finally:
+        if pipeline:
+            pipeline.set_state(gst.State.NULL)
+        os.close(fd)
+
+
+def place_app(workspace, desktop_file, output):
+    try:
+        from gi.repository import GioUnix
+        app_info = GioUnix.DesktopAppInfo
+    except ImportError:
+        app_info = workspace.gio.DesktopAppInfo
+    application = app_info.new_from_filename(desktop_file)
+    if application is None:
+        raise RuntimeError("The selected app is no longer installed.")
+    workspace.place(application, output)
+
+
+def register_release_shortcut(portal, directory):
+    from kwin_workspace import Workspace
+
+    script = """
+const ready = registerShortcut("RayLiminalReleasePointer", "Release RayLiminal pointer",
+                               "Meta+Shift+Escape", () => send("release"));
+send(ready ? "ready" : "unavailable");
+"""
+    def on_event(event):
+        if event == "ready":
+            (directory / "release-ready").touch()
+        elif event == "release":
+            (directory / "release-request").touch()
+        elif event == "unavailable":
+            portal.cancel(None)
+
+    try:
+        Workspace(portal, directory).run(script, on_event=on_event)
+    finally:
+        (directory / "release-ready").unlink(missing_ok=True)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument("--check-json", action="store_true")
+    parser.add_argument("--interactive", action="store_true")
+    parser.add_argument("--release-shortcut", type=Path)
+    parser.add_argument("--app", metavar="DESKTOP_FILE")
+    parser.add_argument("directory", nargs="?", type=Path)
+    parser.add_argument("width", nargs="?", type=int)
+    parser.add_argument("height", nargs="?", type=int)
+    args = parser.parse_args()
+    portal = None
+    try:
+        gio, glib, gst = load_runtime()
+        if args.check_json:
+            print("[]")
+        elif args.release_shortcut:
+            portal = ScreenCast(gio, glib)
+            register_release_shortcut(portal, args.release_shortcut)
+        elif not args.check:
+            if args.directory is None or not args.width or not args.height:
+                parser.error("directory, width and height are required")
+            portal = ScreenCast(gio, glib, args.interactive)
+            capture(portal, gst, args.directory, args.width, args.height, args.app)
+    except Exception as error:
+        if args.check_json:
+            print(json.dumps([str(error)]))
+        else:
+            print(str(error), file=sys.stderr)
+        return 1
+    finally:
+        if portal:
+            portal.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

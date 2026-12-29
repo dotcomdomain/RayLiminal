@@ -18,12 +18,14 @@ import subprocess
 import sys
 import tempfile
 import time
+from typing import NamedTuple
 
 WIDTH, HEIGHT = 960, 540
 FPS = 30
 FRAME_HEADER = struct.Struct("<I")
 X11_LIBRARY = "libX11.so.6"
 XTEST_LIBRARY = "libXtst.so.6"
+DESKTOP_WINDOW_ID = "rayliminal:desktop-window"
 OPENBOX_CONFIG = """<openbox_config xmlns="http://openbox.org/3.4/rc">
   <focus><focusNew>yes</focusNew></focus>
   <desktops><number>1</number></desktops>
@@ -123,6 +125,28 @@ def firefox_snap(args):
         return False
 
 
+class DesktopApp(NamedTuple):
+    name: str
+    argv: list
+    desktop_profile: bool = False
+    desktop_file: str = ""
+
+
+def split_desktop_command(args):
+    if Path(args[0]).name == "env":
+        end = 1
+        while end < len(args) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", args[end]):
+            end += 1
+        if 1 < end < len(args):
+            return dict(item.split("=", 1) for item in args[1:end]), args[end:]
+    return {}, args
+
+
+def uses_explicit_firefox_profile(args):
+    return any(arg in ("-profile", "--profile", "-P", "--ProfileManager", "-ProfileManager")
+               or arg.startswith(("--profile=", "-profile=")) for arg in args[1:])
+
+
 def desktop_apps():
     data_home = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local/share")
     data_dirs = (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")
@@ -163,7 +187,13 @@ def desktop_apps():
                     if expanded:
                         argv.append(expanded)
                 if argv and shutil.which(argv[0]):
-                    entries[app_id] = (name, argv)
+                    entries[app_id] = DesktopApp(name, argv, desktop_file=str(path))
+                    _, command = split_desktop_command(argv)
+                    if ((Path(command[0]).name in ("firefox", "firefox-esr") or firefox_snap(command))
+                            and not uses_explicit_firefox_profile(command)):
+                        entries[f"desktop-profile:{app_id}"] = DesktopApp(
+                            f"{name} (desktop profile)", argv, desktop_profile=True,
+                        )
             except (OSError, UnicodeError, ConfigError, KeyError, ValueError):
                 continue
     return entries
@@ -192,11 +222,12 @@ def recent_log(path):
 
 
 class Panel:
-    def __init__(self, x11, directory, args):
+    def __init__(self, x11, directory, args, desktop_profile=False):
         self.x11 = x11
         self.directory = directory
         self.server = self.app = self.wm = self.connection = None
         self.snap_workspace = None
+        self.desktop_profile = desktop_profile
         self.sequence = 0
         self.previous = b""
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -240,15 +271,9 @@ class Panel:
                 raise RuntimeError("Could not open the private X11 display.")
             self.root = x11.root(self.connection)
             self.wm = self.start_window_manager()
-            if Path(args[0]).name == "env":
-                end = 1
-                while end < len(args) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", args[end]):
-                    end += 1
-                if end > 1 and end < len(args):
-                    variables = dict(item.split("=", 1) for item in args[1:end])
-                    self.environment.update({k: v for k, v in variables.items() if k not in
-                                             ("DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET")})
-                    args = args[end:]
+            variables, args = split_desktop_command(args)
+            self.environment.update({key: value for key, value in variables.items() if key not in
+                                     ("DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET")})
             program = Path(args[0]).name
             snap_firefox = firefox_snap(args)
             if snap_firefox and program != "snap" and shutil.which("snap"):
@@ -271,13 +296,16 @@ class Panel:
                 if not any(arg.startswith("--user-data-dir=") for arg in args[1:]):
                     args.insert(1, "--user-data-dir=" + str(directory / "browser-profile"))
             elif snap_firefox or program in ("firefox", "firefox-esr"):
-                if not any(arg in ("-profile", "--profile", "-P", "--ProfileManager", "-ProfileManager")
-                           or arg.startswith(("--profile=", "-profile=")) for arg in args[1:]):
+                index = 3 if program == "snap" else 1
+                if desktop_profile:
+                    # Use Firefox's normal profile selection and native profile lock.
+                    # A locked profile must never forward this launch to the desktop.
+                    args = [*args[:index], "--new-instance", *args[index:]]
+                elif not uses_explicit_firefox_profile(args):
                     profile_root = self.snap_workspace if snap_firefox else directory
                     profile = profile_root / "browser-profile"
                     profile.mkdir()
-                    index = 3 if program == "snap" else 1
-                    args[index:index] = ["--profile", str(profile)]
+                    args = [*args[:index], "--profile", str(profile), *args[index:]]
             elif program == "dolphin" and "--new-window" not in args[1:]:
                 args = [args[0], "--new-window", *args[1:]]
             elif program == "xterm":
@@ -381,7 +409,26 @@ class Panel:
             x11.key(connection, shift, 0, 0)
         x11.sync(connection, 0)
 
+    def quit_desktop_firefox(self):
+        x11, connection = self.x11, self.connection
+        # Ask the window manager to close Firefox normally so it can save the session.
+        keys = [x11.keycode(connection, x11.keysym(key)) for key in (b"Alt_L", b"F4")]
+        if not all(keys):
+            return
+        for key in keys:
+            x11.key(connection, key, 1, 30)
+        for key in reversed(keys):
+            x11.key(connection, key, 0, 30)
+        x11.sync(connection, 0)
+        try:
+            self.app.wait(timeout=4)
+        except subprocess.TimeoutExpired:
+            pass
+
     def close(self):
+        if self.desktop_profile and self.connection and self.app and self.app.poll() is None:
+            if self.server.poll() is None:
+                self.quit_desktop_firefox()
         if self.connection:
             self.x11.close(self.connection)
             self.connection = None
@@ -406,6 +453,32 @@ class Panel:
             shutil.rmtree(self.snap_workspace, ignore_errors=True)
 
 
+class DesktopCapture:
+    def __init__(self, directory, desktop_file=""):
+        self.directory = directory
+        self.managed = bool(desktop_file)
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        helper = Path(__file__).with_name("desktop_window.py")
+        command = [sys.executable, str(helper), str(directory), str(WIDTH), str(HEIGHT)]
+        if self.managed:
+            command.extend(("--interactive", "--app", desktop_file))
+        with (directory / "capture.log").open("wb") as log:
+            self.process = subprocess.Popen(
+                command,
+                stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+            )
+        self.ready = False
+
+    def close(self):
+        if self.process.poll() is None:
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()
+
+
 def display_status(template, *args):
     return {"message": template % args if args else template,
             "message_template": template, "message_args": args}
@@ -413,10 +486,13 @@ def display_status(template, *args):
 
 def main(instance, parent):
     instance.chmod(0o700)
-    x11 = X11()
+    x11 = None
     slots = {}
     last_status = display_status("Linux display backend ready.")
     quitting = False
+    release_helper = None
+    release_request = instance / "release-request"
+    release_ready = instance / "release-ready"
 
     def stop(signum, frame):
         nonlocal quitting
@@ -425,6 +501,14 @@ def main(instance, parent):
     signal.signal(signal.SIGTERM, stop)
     try:
         while not quitting and os.getppid() == parent:
+            if release_request.exists():
+                release_request.unlink(missing_ok=True)
+                for index, slot in list(slots.items()):
+                    if isinstance(slot, DesktopCapture) and slot.managed:
+                        slot.close()
+                        del slots[index]
+                        (slot.directory / "frame.rgba").unlink(missing_ok=True)
+                last_status = display_status("Pointer released. Desktop apps are still open.")
             for path in sorted(instance.glob("*.request")):
                 try:
                     request = json.loads(path.read_text())
@@ -434,32 +518,74 @@ def main(instance, parent):
                     if action == "launch":
                         if index in slots:
                             raise ValueError("Stop the current panel before launching another app in it.")
+                        directory = instance / f"panel-{index}"
+                        if directory.exists():
+                            shutil.rmtree(directory)
+                        if request["app_id"] == DESKTOP_WINDOW_ID:
+                            slots[index] = DesktopCapture(directory)
+                            last_status = display_status("Choose a desktop window in the system sharing dialog.")
+                            continue
                         if not shutil.which("Xvfb"):
                             raise RuntimeError("Xvfb is required for app panels. On Debian or Ubuntu, run: sudo apt install xvfb")
                         app = desktop_apps().get(request["app_id"])
                         if app is None:
                             last_status = display_status("The selected app is no longer available.")
                             continue
-                        args = app[1]
+                        args = app.argv
                         if not args:
                             raise ValueError("Enter a Linux app command.")
                         if not shutil.which(args[0]):
                             last_status = display_status("App executable not found: %s. Install it or enter another command.", args[0])
                             continue
+                        if x11 is None:
+                            x11 = X11()
+                        slots[index] = Panel(x11, directory, args, desktop_profile=app.desktop_profile)
+                        last_status = display_status("Panel %d running on %s.", index + 1, slots[index].display)
+                    elif action == "open_on_desktop":
+                        app = desktop_apps().get(request["app_id"])
+                        if app is None or not app.desktop_file:
+                            last_status = display_status("The selected app is no longer available.")
+                            continue
+                        slot = slots.get(index)
+                        if isinstance(slot, DesktopCapture) and slot.managed and slot.ready:
+                            atomic_write(slot.directory / "app.json", json.dumps(app.desktop_file).encode())
+                            (slot.directory / "app-status.json").unlink(missing_ok=True)
+                            last_status = display_status("Opening %s on the desktop monitor.", app.name)
+                            continue
+                        if slot is not None:
+                            raise ValueError("This panel is already in use. Stop it before opening a desktop app.")
+                        if any(isinstance(other, DesktopCapture) and other.managed and not other.ready
+                               for other in slots.values()):
+                            raise ValueError("Finish setting up the current desktop monitor first.")
                         directory = instance / f"panel-{index}"
                         if directory.exists():
                             shutil.rmtree(directory)
-                        slots[index] = Panel(x11, directory, args)
-                        last_status = display_status("Panel %d running on %s.", index + 1, slots[index].display)
+                        if release_helper is None or release_helper.poll() is not None:
+                            release_ready.unlink(missing_ok=True)
+                            helper = Path(__file__).with_name("desktop_window.py")
+                            with (instance / "release.log").open("wb") as log:
+                                release_helper = subprocess.Popen(
+                                    [sys.executable, str(helper), "--release-shortcut", str(instance)],
+                                    stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                                )
+                        slots[index] = DesktopCapture(directory, app.desktop_file)
+                        last_status = display_status("Opening %s. Approve pointer access if KDE asks.", app.name)
                     elif action == "stop" and index in slots:
                         slots.pop(index).close()
                         (instance / f"panel-{index}" / "frame.rgba").unlink(missing_ok=True)
                         last_status = display_status("Panel %d stopped.", index + 1)
-                    elif action == "gesture" and index in slots:
+                    elif action == "choose_window":
+                        slot = slots.get(index)
+                        if isinstance(slot, DesktopCapture) and slot.managed:
+                            data = {"id": request["window_id"], "token": request["token"]}
+                            atomic_write(slot.directory / "window-choice.json", json.dumps(data).encode())
+                    elif not isinstance(slots.get(index), Panel):
+                        continue
+                    elif action == "gesture":
                         slots[index].mouse(request["start"], request["end"], request["duration"])
-                    elif action == "pointer" and index in slots:
+                    elif action == "pointer":
                         slots[index].pointer_event(request["xy"], request["button"], request["pressed"])
-                    elif action == "key" and index in slots:
+                    elif action == "key":
                         slots[index].keyboard(request["key"])
                 except (OSError, RuntimeError, ValueError, KeyError, TypeError) as error:
                     last_status = display_status(str(error))
@@ -468,17 +594,24 @@ def main(instance, parent):
             for index, panel in list(slots.items()):
                 failure = None
                 try:
-                    children = ((panel.server, "xvfb.log"), (panel.wm, "wm.log"), (panel.app, "app.log"))
-                    failed_log = next((name for child, name in children if child.poll() is not None), None)
-                    if failed_log is not None:
-                        log = panel.directory / failed_log
-                        details = recent_log(log)
-                        if details:
-                            failure = display_status("Panel %d exited. %s", index + 1, details)
-                        else:
-                            failure = display_status("Panel %d exited. See %s.", index + 1, str(log))
+                    if isinstance(panel, DesktopCapture):
+                        if panel.process.poll() is not None:
+                            details = recent_log(panel.directory / "capture.log")
+                            failure = display_status(details or "Desktop window sharing ended.")
+                        elif not panel.ready and (panel.directory / "frame.rgba").exists():
+                            panel.ready = not panel.managed or (panel.directory / "managed-ready").exists()
+                            if panel.managed and panel.ready:
+                                last_status = display_status("App ready. Move the mouse onto the panel to use it.")
+                            elif not panel.managed:
+                                last_status = display_status("Sharing a live desktop window. Use your desktop to interact with it.")
+                        app_status = panel.directory / "app-status.json"
+                        if panel.managed and app_status.exists():
+                            last_status = display_status(json.loads(app_status.read_text()))
+                            app_status.unlink(missing_ok=True)
+                        if failure is None:
+                            continue
                     else:
-                        panel.frame()
+                        failure = update_app_panel(index, panel)
                 except (OSError, RuntimeError) as error:
                     failure = display_status(str(error))
                 if failure is not None:
@@ -486,7 +619,11 @@ def main(instance, parent):
                     del slots[index]
                     (panel.directory / "frame.rgba").unlink(missing_ok=True)
                     last_status = failure
-            state = json.dumps({**last_status, "panels": sorted(slots)}).encode()
+            state = json.dumps({**last_status, "panels": sorted(slots),
+                                "desktop_windows": sorted(i for i, panel in slots.items()
+                                                          if isinstance(panel, DesktopCapture) and not panel.managed),
+                                "desktop_monitors": sorted(i for i, panel in slots.items()
+                                                           if isinstance(panel, DesktopCapture) and panel.managed and panel.ready)}).encode()
             status = instance / "status.json"
             if not status.exists() or status.read_bytes() != state:
                 atomic_write(status, state)
@@ -494,7 +631,27 @@ def main(instance, parent):
     finally:
         for panel in slots.values():
             panel.close()
+        if release_helper is not None and release_helper.poll() is None:
+            release_helper.terminate()
+            try:
+                release_helper.wait(timeout=4)
+            except subprocess.TimeoutExpired:
+                release_helper.kill()
+                release_helper.wait()
         shutil.rmtree(instance, ignore_errors=True)
+
+
+def update_app_panel(index, panel):
+    children = ((panel.server, "xvfb.log"), (panel.wm, "wm.log"), (panel.app, "app.log"))
+    failed_log = next((name for child, name in children if child.poll() is not None), None)
+    if failed_log is None:
+        panel.frame()
+        return None
+    log = panel.directory / failed_log
+    details = recent_log(log)
+    if details:
+        return display_status("Panel %d exited. %s", index + 1, details)
+    return display_status("Panel %d exited. See %s.", index + 1, str(log))
 
 
 if __name__ == "__main__":
@@ -505,7 +662,7 @@ if __name__ == "__main__":
     parser.add_argument("parent", type=int, nargs="?")
     args = parser.parse_args()
     if args.apps:
-        apps = [{"id": key, "label": app[0]} for key, app in desktop_apps().items()]
+        apps = [{"id": key, "label": app.name} for key, app in desktop_apps().items()]
         print(json.dumps(sorted(apps, key=lambda app: (app["label"].casefold(), app["id"]))))
         sys.exit(0)
     if args.check:

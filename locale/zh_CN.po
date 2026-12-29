@@ -477,10 +477,7 @@ msgstr "进入 VR"
 msgid "Exit VR"
 msgstr "退出 VR"
 
-msgid "Restart in VR"
-msgstr "重启进入 VR"
-
-msgid "Restart to enable the Mobile renderer for VR. Open app panels will close."
+msgid "RayLiminal needs to restart with the Mobile renderer to enter VR. Open app panels will close."
 msgstr "重启后使用 Mobile 渲染器进入 VR。打开的应用面板将关闭。"
 
 msgid "OpenXR is unavailable. Check that your headset and OpenXR runtime are running."
@@ -548,3 +545,48 @@ msgstr "拖动"
 
 msgid "Swipe to move · Tap to click"
 msgstr "滑动以移动 · 点击以选择"
+
+msgid "Attach desktop window"
+msgstr "连接桌面窗口"
+
+msgid "Choose a desktop window in the system sharing dialog."
+msgstr "请在系统共享对话框中选择一个桌面窗口。"
+
+msgid "Sharing a live desktop window. Use your desktop to interact with it."
+msgstr "正在共享桌面窗口。请在桌面上操作该窗口。"
+
+msgid "Desktop window sharing ended."
+msgstr "桌面窗口共享已结束。"
+
+msgid "New desktop monitor"
+msgstr "新建桌面显示器"
+
+msgid "Allow pointer access in the system dialog to create a desktop monitor."
+msgstr "请在系统对话框中允许鼠标操作，以创建桌面显示器。"
+
+msgid "Desktop monitor ready. Move a window onto it, then click this panel in App mode."
+msgstr "桌面显示器已就绪。请将窗口移到该显示器，然后在应用模式下点击此面板。"
+
+msgid "Choose a window"
+msgstr "选择窗口"
+
+msgid "Install Linux support"
+msgstr "安装 Linux 支持"
+
+msgid "Use Open app on the glasses display."
+msgstr "请在眼镜显示器上选择「打开应用」。"
+
+msgid "Panel tools"
+msgstr "面板工具"
+
+msgid "Increase panel spacing"
+msgstr "增大面板间距"
+
+msgid "Decrease panel spacing"
+msgstr "减小面板间距"
+
+msgid "Use the toolbar on the target display to manage your workspace."
+msgstr "请使用目标显示器上的工具栏管理工作区。"
+
+msgid "Swipe to move · Tap to click · Hold to drag"
+msgstr "滑动以移动 · 轻触以点击 · 长按以拖动"

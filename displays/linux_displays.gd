@@ -1,18 +1,24 @@
 extends "res://displays/display_panels.gd"
 
+const Workspace = preload("res://spatial/spatial_workspace.gd")
 const PANEL_SIZE := Vector2i(960, 540)
 const SpatialOutput = preload("res://displays/spatial_output.gd")
 const HELPER := "res://linux_bridge/panel_host.py"
+const WINDOW_HELPER := "res://linux_bridge/desktop_window.py"
+const KWIN_HELPER := "res://linux_bridge/kwin_workspace.py"
+const SETUP_HELPER := "res://linux_bridge/setup-linux.sh"
+const DESKTOP_WINDOW := "rayliminal:desktop-window"
 
 var menu := ColorRect.new()
-var apps := OptionButton.new()
 var status := Label.new()
 var setup_notice := VBoxContainer.new()
 var setup_status := Label.new()
 var setup_hint := Label.new()
-var launch: Button
-var copy_setup: Button
-var setup_command := ""
+var install_setup: Button
+var install_pointer: Button
+var installing_pointer := false
+var setup_pid := -1
+var setup_directory := ""
 var dependency_problem := ""
 var missing_dependencies := PackedStringArray()
 var screens := ItemList.new()
@@ -22,6 +28,14 @@ var pid := -1
 var request_id := 0
 var frame_ids: Dictionary[int, int] = {}
 var active: Array = []
+var desktop_windows: Array = []
+var desktop_monitors: Array = []
+var spatial_input_tick := 0
+var native_pointer_active := false
+var managed_desktop := (
+	OS.get_environment("XDG_SESSION_TYPE").to_lower() == "wayland"
+	and "KDE" in OS.get_environment("XDG_CURRENT_DESKTOP").to_upper().split(":")
+)
 
 
 func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Callable) -> void:
@@ -72,25 +86,24 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 	spatial_output.force_native = true
 	spatial_output.controls.adapter = self
 	add_child(spatial_output)
-	var row := HBoxContainer.new()
-	contents.add_child(row)
-	apps.fit_to_longest_item = false
-	apps.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(apps)
-	launch = add_button(row, "Open app", _launch)
-	var controls := HBoxContainer.new()
-	contents.add_child(controls)
-	add_button(controls, "Stop panel", _stop)
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	status.text = "Pick a panel, then select an installed app."
+	status.text = "Use Open app on the glasses display."
 	contents.add_child(status)
+	install_pointer = add_button(contents, "Install KDE spatial pointer", _install_linux_support.bind(true))
+	var bundle := OS.get_executable_path().get_base_dir()
+	install_pointer.visible = managed_desktop and FileAccess.file_exists(bundle.path_join("kwin-version.txt"))
 	for label in [setup_status, setup_hint]:
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		setup_notice.add_child(label)
 	var setup_actions := HBoxContainer.new()
 	setup_notice.add_child(setup_actions)
-	copy_setup = add_button(setup_actions, "Copy setup command", _copy_setup_command)
+	install_setup = add_button(setup_actions, "Install Linux support", _install_linux_support.bind(false))
 	add_button(setup_actions, "Check again", _check_dependencies)
+	var setup_timer := Timer.new()
+	setup_timer.wait_time = 0.3
+	setup_timer.autostart = true
+	setup_timer.timeout.connect(_poll_setup)
+	add_child(setup_timer)
 	setup_notice.hide()
 	contents.add_child(setup_notice)
 	set_process(false)
@@ -108,7 +121,8 @@ func open_menu() -> void:
 		if spatial_output.visible:
 			suggested = spatial_output.current_screen
 		screens.select(clampi(suggested, 0, screens.item_count - 1))
-	_check_dependencies()
+	if setup_pid <= 0:
+		_check_dependencies()
 	menu.show()
 	screens.grab_focus()
 
@@ -120,17 +134,16 @@ func _check_dependencies() -> bool:
 	if source.is_empty():
 		dependency_problem = "The Linux display worker is missing from this build."
 	else:
-		var report: Variant = _query_helper(source, "--check")
+		var dependency_source := FileAccess.get_file_as_string(WINDOW_HELPER) if managed_desktop else source
+		var report: Variant = _query_helper(dependency_source, "--check-json" if managed_desktop else "--check")
 		if report is int and report in [127, -1]:
 			missing_dependencies.append("Python 3.8+")
 		elif report is Array:
 			missing_dependencies = PackedStringArray(report)
 		else:
 			dependency_problem = "Could not check Linux app panel dependencies."
-	if missing_dependencies.is_empty() and dependency_problem.is_empty():
-		_refresh_apps(source)
 	_update_setup_notice()
-	return not launch.disabled
+	return missing_dependencies.is_empty() and dependency_problem.is_empty()
 
 
 func _query_helper(source: String, option: String) -> Variant:
@@ -144,50 +157,74 @@ func _query_helper(source: String, option: String) -> Variant:
 	return code
 
 
-func _refresh_apps(source: String) -> void:
-	var previous: Variant = apps.get_selected_metadata() if apps.selected >= 0 else null
-	apps.clear()
-	var entries: Variant = _query_helper(source, "--apps")
-	if entries is Array:
-		for entry: Dictionary in entries:
-			apps.add_item(entry["label"])
-			apps.set_item_metadata(apps.item_count - 1, entry["id"])
-			if entry["id"] == previous:
-				apps.select(apps.item_count - 1)
-	if apps.item_count == 0:
-		apps.add_item("No launchable apps found")
-		apps.set_item_disabled(0, true)
-
-
 func _update_setup_notice() -> void:
+	if setup_pid > 0:
+		return
 	var missing := not missing_dependencies.is_empty()
-	launch.disabled = missing or not dependency_problem.is_empty()
-	apps.disabled = launch.disabled
-	setup_notice.visible = launch.disabled
-	status.visible = not launch.disabled
-	setup_status.text = tr("App panel dependencies missing: %s") % ", ".join(missing_dependencies) if missing else tr(dependency_problem)
-
-	setup_command = ""
-	var script := OS.get_executable_path().get_base_dir().path_join("setup-linux.sh")
-	if not FileAccess.file_exists(script):
-		script = ProjectSettings.globalize_path("res://linux_bridge/setup-linux.sh")
-	if missing and FileAccess.file_exists(script):
-		setup_command = "bash '" + script.replace("'", "'\\''") + "'"
-	copy_setup.visible = not setup_command.is_empty()
+	setup_notice.visible = missing or not dependency_problem.is_empty()
+	setup_status.text = ", ".join(missing_dependencies) if managed_desktop and missing else (
+		tr("App panel dependencies missing: %s") % ", ".join(missing_dependencies) if missing else tr(dependency_problem)
+	)
+	install_setup.visible = missing
+	install_setup.disabled = false
+	setup_hint.text = "Approve the system prompt to install the required Linux packages."
 	setup_hint.visible = missing
-	if copy_setup.visible:
-		setup_hint.text = "Run the setup command in a terminal, then check again."
-	else:
-		setup_hint.text = "Install Python 3, Xvfb, Openbox, and the X11 and XTest runtime libraries, then check again."
 
 
-func _copy_setup_command() -> void:
-	DisplayServer.clipboard_set(setup_command)
-	setup_hint.text = "Setup command copied. Paste it into a terminal, then check again."
+func _install_linux_support(pointer := false) -> void:
+	if setup_pid > 0:
+		return
+	setup_directory = ProjectSettings.globalize_path("user://linux-setup-%d" % OS.get_process_id())
+	if DirAccess.make_dir_recursive_absolute(setup_directory) != OK:
+		setup_hint.text = "Could not prepare Linux setup."
+		return
+	for resource: String in [SETUP_HELPER, HELPER, WINDOW_HELPER]:
+		var user_path := setup_directory.path_join(resource.get_file())
+		var contents := FileAccess.get_file_as_string(resource)
+		var file := FileAccess.open(user_path, FileAccess.WRITE)
+		if file == null or contents.is_empty():
+			setup_hint.text = "Could not prepare Linux setup."
+			return
+		file.store_string(contents)
+		file.close()
+	var log_path := setup_directory.path_join("setup.log")
+	var result_path := setup_directory.path_join("result")
+	if FileAccess.file_exists(result_path):
+		DirAccess.remove_absolute(result_path)
+	installing_pointer = pointer
+	var option := "--kwin-pointer" if pointer else ("--desktop-windows" if managed_desktop else "")
+	var wrapper := 'RAYLIMINAL_GUI_SETUP=1 bash "$1" "$2" "$5" >"$3" 2>&1; printf "%s" "$?" >"$4"'
+	setup_pid = OS.create_process("bash", PackedStringArray(["-c", wrapper, "rayliminal-setup",
+		setup_directory.path_join(SETUP_HELPER.get_file()), option,
+		log_path, result_path, OS.get_executable_path().get_base_dir()]))
+	install_setup.disabled = setup_pid > 0
+	install_pointer.disabled = setup_pid > 0
+	if pointer:
+		status.text = "Approve the system prompt to install the KDE spatial pointer."
+	setup_hint.text = "Installing Linux support…" if setup_pid > 0 else "Could not start Linux setup."
+
+
+func _poll_setup() -> void:
+	if setup_pid <= 0 or OS.is_process_running(setup_pid):
+		return
+	setup_pid = -1
+	var result_path := setup_directory.path_join("result")
+	var succeeded := FileAccess.file_exists(result_path) and FileAccess.get_file_as_string(result_path).strip_edges() == "0"
+	install_pointer.disabled = false
+	if installing_pointer:
+		var log := FileAccess.get_file_as_string(setup_directory.path_join("setup.log")).strip_edges()
+		status.text = log.get_slice("\n", log.get_slice_count("\n") - 1) if not log.is_empty() else "KDE pointer setup did not finish."
+		return
+	if _check_dependencies():
+		status.text = "Linux support is ready. Use Open app on the glasses display."
+		return
+	if not succeeded:
+		var details := FileAccess.get_file_as_string(setup_directory.path_join("setup.log")).strip_edges()
+		setup_hint.text = details.get_slice("\n", details.get_slice_count("\n") - 1) if not details.is_empty() else "Linux setup did not finish."
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_TRANSLATION_CHANGED and is_node_ready() and launch != null:
+	if what == NOTIFICATION_TRANSLATION_CHANGED and is_node_ready() and install_setup != null:
 		_update_setup_notice()
 
 
@@ -215,16 +252,14 @@ func _ensure_backend() -> bool:
 	if DirAccess.make_dir_recursive_absolute(instance_dir) != OK:
 		status.text = "Could not create the Linux display workspace."
 		return false
-	var script := FileAccess.open(instance_dir.path_join("panel_host.py"), FileAccess.WRITE)
-	if script == null:
-		status.text = "Could not prepare the Linux display worker."
-		return false
-	var source := FileAccess.get_file_as_string(HELPER)
-	if source.is_empty():
-		status.text = "The Linux display worker is missing from this build."
-		return false
-	script.store_string(source)
-	script.close()
+	for resource: String in [HELPER, WINDOW_HELPER, KWIN_HELPER]:
+		var source := FileAccess.get_file_as_string(resource)
+		var script := FileAccess.open(instance_dir.path_join(resource.get_file()), FileAccess.WRITE)
+		if source.is_empty() or script == null:
+			status.text = "Could not prepare the Linux display worker."
+			return false
+		script.store_string(source)
+		script.close()
 	pid = OS.create_process("python3", PackedStringArray([instance_dir.path_join("panel_host.py"),
 		instance_dir, str(OS.get_process_id())]))
 	if pid <= 0:
@@ -252,11 +287,25 @@ func _command(action: String, index: int, values: Dictionary = {}) -> void:
 
 func app_entries() -> Array:
 	var entries: Variant = _query_helper(FileAccess.get_file_as_string(HELPER), "--apps")
-	return entries if entries is Array else []
+	var choices: Array = []
+	if not managed_desktop:
+		choices.append({"id": DESKTOP_WINDOW, "label": tr("Attach desktop window")})
+	if entries is Array:
+		for entry: Dictionary in entries:
+			if not managed_desktop or not str(entry["id"]).begins_with("desktop-profile:"):
+				choices.append(entry)
+	return choices
 
 
 func launch_app_panel(id: int, app: String) -> void:
-	if id >= 0 and (pid > 0 or _check_dependencies()):
+	if id < 0:
+		return
+	if managed_desktop:
+		if not missing_dependencies.is_empty() or not dependency_problem.is_empty():
+			status.text = "Install Linux support from the Displays settings first."
+			return
+		_command("open_on_desktop", id, {"app_id": app})
+	elif app == DESKTOP_WINDOW or pid > 0 or _check_dependencies():
 		_command("launch", id, {"app_id": app})
 
 
@@ -269,22 +318,15 @@ func output_pointer(hit: Vector3, button: int, pressed: bool) -> void:
 	pointer_input(hit, button, pressed)
 
 
-func _launch() -> void:
-	if pid <= 0 and not _check_dependencies():
-		return
-	if apps.selected >= 0 and not apps.is_item_disabled(apps.selected):
-		_command("launch", panel_index.call(), {"app_id": apps.get_selected_metadata()})
-
-
-func _stop() -> void:
-	if pid > 0:
-		_command("stop", panel_index.call())
-
+func workspace_window() -> Window:
+	return spatial_output
 
 
 func send_gesture(start: Vector3, finish: Vector3, duration: int) -> void:
 	var index := int(start.z)
-	if index not in active:
+	if index in desktop_monitors:
+		return
+	if index not in active or index in desktop_windows:
 		return
 	var from := panel_pixel(start, PANEL_SIZE)
 	var to := panel_pixel(finish, PANEL_SIZE)
@@ -293,7 +335,11 @@ func send_gesture(start: Vector3, finish: Vector3, duration: int) -> void:
 
 func pointer_input(hit: Vector3, button: int, pressed: bool) -> void:
 	var index := int(hit.z)
-	if index not in active or button < 0 or button > 5:
+	if index in desktop_monitors:
+		if not native_pointer_active and button == MOUSE_BUTTON_LEFT and not pressed:
+			status.text = "Enable RayLiminal Spatial Pointer in KDE Desktop Effects."
+		return
+	if index not in active or index in desktop_windows or button < 0 or button > 5:
 		return
 	var pixel := panel_pixel(hit, PANEL_SIZE)
 	var x11_button := button
@@ -304,9 +350,9 @@ func pointer_input(hit: Vector3, button: int, pressed: bool) -> void:
 	_command("pointer", index, {"xy": [pixel.x, pixel.y], "button": x11_button, "pressed": pressed})
 
 
-func send_key(event: InputEventKey, from_output := false) -> bool:
+func send_key(event: InputEventKey, _from_output := false) -> bool:
 	var index: int = panel_index.call()
-	if (not from_output and (menu.visible or not touch_enabled())) or index not in active or event.ctrl_pressed or event.alt_pressed or event.meta_pressed:
+	if index not in active or index in desktop_windows or index in desktop_monitors or event.ctrl_pressed or event.alt_pressed or event.meta_pressed:
 		return false
 	var key: String = {
 		KEY_BACKSPACE: "BackSpace", KEY_ENTER: "Return", KEY_TAB: "Tab", KEY_ESCAPE: "Escape",
@@ -321,6 +367,7 @@ func send_key(event: InputEventKey, from_output := false) -> bool:
 
 
 func _process(_delta: float) -> void:
+	_update_spatial_pointer()
 	var state: Variant
 	var state_path := instance_dir.path_join("status.json")
 	if FileAccess.file_exists(state_path):
@@ -329,6 +376,8 @@ func _process(_delta: float) -> void:
 			state = JSON.parse_string(content)
 	if state is Dictionary:
 		var next: Array = state.get("panels", []).map(func(id: Variant) -> int: return int(id))
+		desktop_windows = state.get("desktop_windows", []).map(func(id: Variant) -> int: return int(id))
+		desktop_monitors = state.get("desktop_monitors", []).map(func(id: Variant) -> int: return int(id))
 		for index: int in active:
 			if index not in next:
 				restore_texture(index)
@@ -354,9 +403,80 @@ func _process(_delta: float) -> void:
 		for index: int in active:
 			restore_texture(index)
 		active.clear()
+		desktop_windows.clear()
+		desktop_monitors.clear()
 		pid = -1
 		set_process(false)
 
 
 func output_status() -> String:
 	return status.text
+
+
+func pending_window_choice() -> Dictionary:
+	for id: int in active:
+		var path := instance_dir.path_join("panel-%d/window-choices.json" % id)
+		if not FileAccess.file_exists(path):
+			continue
+		var request: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+		if request is Dictionary:
+			request["panel"] = id
+			return request
+	return {}
+
+
+func choose_app_window(id: int, token: String, window: String) -> void:
+	_command("choose_window", id, {"token": token, "window_id": window})
+
+
+func _update_spatial_pointer() -> void:
+	var runtime := OS.get_environment("XDG_RUNTIME_DIR")
+	if runtime.is_empty() or not managed_desktop or not spatial_output.visible:
+		native_pointer_active = false
+		spatial_output.controls.draw_cursor = false
+		return
+	var ticks := Time.get_ticks_msec()
+	var status_path := runtime.path_join("rayliminal-spatial-pointer.json")
+	var fresh := FileAccess.file_exists(status_path) and Time.get_unix_time_from_system() - FileAccess.get_modified_time(status_path) < 2.0
+	var pointer: Variant = JSON.parse_string(FileAccess.get_file_as_string(status_path)) if fresh else null
+	native_pointer_active = pointer is Dictionary and int(pointer.get("pid", 0)) == OS.get_process_id()
+	var routed: bool = native_pointer_active and pointer.get("routed", false)
+	spatial_output.controls.draw_cursor = routed
+	if routed:
+		var position := Vector2(pointer["x"], pointer["y"]) * spatial_output.controls.size
+		spatial_output.controls.show_routed_cursor(position)
+	if ticks - spatial_input_tick < 25:
+		return
+	spatial_input_tick = ticks
+	var target := runtime.path_join("rayliminal-spatial-layout.json")
+	var host := spatial_output.controls
+	var camera := spatial_output.output_camera
+	if host.size.x <= 0.0 or host.size.y <= 0.0:
+		return
+	var panels: Array[Dictionary] = []
+	if not host.arranging and not host.show_apps:
+		for id: int in desktop_monitors:
+			var index := panel_ids.find(id)
+			var path := instance_dir.path_join("panel-%d/monitor-name" % id)
+			if index < 0 or not FileAccess.file_exists(path):
+				continue
+			var panel: Node3D = workspace.panels[index]
+			var corners: Array = []
+			for direction in [Vector2(-1, 1), Vector2(1, 1), Vector2(1, -1), Vector2(-1, -1)]:
+				var world := panel.to_global(Vector3(direction.x * Workspace.PANEL_WIDTH / 2,
+					direction.y * Workspace.PANEL_HEIGHT / 2, 0))
+				if camera.is_position_behind(world):
+					break
+				var projected := camera.unproject_position(world) / host.size
+				corners.append([projected.x, projected.y])
+			if corners.size() == 4:
+				panels.append({"output": FileAccess.get_file_as_string(path), "corners": corners,
+					"depth": panel.global_position.distance_squared_to(camera.global_position)})
+	panels.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["depth"] < b["depth"])
+	var pending := target + ".tmp"
+	var file := FileAccess.open(pending, FileAccess.WRITE)
+	if file:
+		file.store_string(JSON.stringify({"pid": OS.get_process_id(), "panels": panels,
+			"toolbar_start": maxf(0.0, 1.0 - 52.0 / host.size.y)}))
+		file.close()
+		DirAccess.rename_absolute(pending, target)

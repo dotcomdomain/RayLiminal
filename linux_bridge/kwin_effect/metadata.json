@@ -1,0 +1,10 @@
+{
+    "KPlugin": {
+        "Name": "RayLiminal Spatial Pointer",
+        "Description": "Routes the mouse across the RayLiminal workspace",
+        "EnabledByDefault": false
+    },
+    "org.kde.kwin.effect": {
+        "exclusiveGroup": ""
+    }
+}

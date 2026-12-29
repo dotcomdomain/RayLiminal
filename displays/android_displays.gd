@@ -13,9 +13,7 @@ const PANEL_SIZE := Vector2i(640, 360)
 var java: Variant
 var menu := AcceptDialog.new()
 var displays := OptionButton.new()
-var apps := OptionButton.new()
 var status := Label.new()
-var text_entry := LineEdit.new()
 
 
 func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Callable) -> void:
@@ -40,29 +38,7 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 	_button(external, "Refresh", _refresh)
 	_button(contents, "Present on selected display", _present)
 	_button(contents, "Stop external output", func() -> void: java.stopOutput())
-	var virtual := HBoxContainer.new()
-	contents.add_child(virtual)
-	_button(virtual, "Start test panel", func() -> void: java.startPanel(panel_index.call()))
-	_button(virtual, "Stop panel", _stop_panel)
-	var launch := HBoxContainer.new()
-	contents.add_child(launch)
-	apps.fit_to_longest_item = false
-	apps.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	launch.add_child(apps)
-	_button(launch, "Open app", _launch_app)
-	var controls := HBoxContainer.new()
-	contents.add_child(controls)
-	_button(controls, "Connect Shizuku", func() -> void: java.connectShizuku())
-	input_toggle.disabled = java == null
-	_button(controls, "App Back", func() -> void: java.panelKey(panel_index.call(), 4))
-	_button(controls, "Enter", func() -> void: java.panelKey(panel_index.call(), 66))
-	var typing := HBoxContainer.new()
-	contents.add_child(typing)
-	text_entry.placeholder_text = "Text for the focused app field"
-	text_entry.max_length = 160
-	text_entry.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	typing.add_child(text_entry)
-	_button(typing, "Send text", _send_text)
+	_button(contents, "Connect Shizuku", func() -> void: java.connectShizuku())
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	contents.add_child(status)
 	if java == null:
@@ -94,21 +70,13 @@ func _setup_trackpad() -> void:
 	pad.custom_minimum_size.y = 200
 	stack.add_child(pad)
 	var caption := Label.new()
-	caption.text = "Swipe to move · Tap to click"
+	caption.text = "Swipe to move · Tap to click · Hold to drag"
 	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	caption.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	pad.add_child(caption)
 	var tools := HFlowContainer.new()
 	stack.add_child(tools)
-	_button(tools, "App", func() -> void: output_controls.fire_action(0))
-	_button(tools, "Layout", func() -> void: output_controls.fire_action(1))
-	_button(tools, "Drag", func() -> void: pad._toggle_drag(MOUSE_BUTTON_LEFT))
-	_button(tools, "Rotate", func() -> void:
-		if output_controls.arranging:
-			pad._toggle_drag(MOUSE_BUTTON_RIGHT)
-	)
-	_button(tools, "Recenter", func() -> void: output_controls.fire_action(6))
 	_button(tools, "App Back", func() -> void: java.panelKey(panel_index.call(), 4))
 	var keyboard := HBoxContainer.new()
 	stack.add_child(keyboard)
@@ -168,14 +136,6 @@ func _button(parent: Control, label: String, callback: Callable) -> void:
 func open_menu() -> void:
 	if java != null:
 		_refresh()
-		apps.clear()
-		for entry: String in java.installedApps():
-			var parts := entry.split(":", true, 1)
-			apps.add_item(parts[1])
-			apps.set_item_metadata(apps.item_count - 1, parts[0])
-		if apps.item_count == 0:
-			apps.add_item("No launchable apps found")
-			apps.set_item_disabled(0, true)
 	menu.popup_centered()
 
 
@@ -198,18 +158,6 @@ func _present() -> void:
 		_refresh()
 
 
-func _stop_panel() -> void:
-	var index: int = panel_index.call()
-	java.stopPanel(index)
-	restore_texture(index)
-
-
-func _launch_app() -> void:
-	if apps.selected >= 0 and not apps.is_item_disabled(apps.selected):
-		java.launchApp(panel_index.call(), str(apps.get_selected_metadata()))
-
-
-
 func send_gesture(start: Vector3, finish: Vector3, duration: int) -> void:
 	if java == null or not java.isAppPanel(int(start.z)):
 		return
@@ -230,11 +178,6 @@ func send_key(event: InputEventKey, _from_output := false) -> bool:
 	else:
 		return false
 	return true
-
-
-func _send_text() -> void:
-	if not text_entry.text.is_empty():
-		java.panelText(panel_index.call(), text_entry.text)
 
 
 func _process(_delta: float) -> void:

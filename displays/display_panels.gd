@@ -2,6 +2,7 @@ extends Node
 ## Shared texture upload and input coordinates for platform display adapters.
 
 signal workspace_action(action: String, index: int)
+signal look_requested(angle: Vector2)
 
 var workspace: Node3D
 var panel_ids: Array[int] = []
@@ -9,7 +10,6 @@ var preview: SubViewport
 var panel_index: Callable
 var apply_frame: Callable
 var restore_panel: Callable
-var input_toggle := CheckButton.new()
 var captured: Dictionary[int, ImageTexture] = {}
 
 
@@ -54,8 +54,8 @@ func open_menu() -> void:
 	pass
 
 
-func touch_enabled() -> bool:
-	return input_toggle.button_pressed
+func workspace_window() -> Window:
+	return null
 
 
 func send_gesture(_start: Vector3, _finish: Vector3, _duration: int) -> void:
@@ -95,3 +95,11 @@ func scroll_output(hit: Vector3, steps: int) -> void:
 
 func output_status() -> String:
 	return ""
+
+
+func pending_window_choice() -> Dictionary:
+	return {}
+
+
+func choose_app_window(_id: int, _token: String, _window: String) -> void:
+	pass

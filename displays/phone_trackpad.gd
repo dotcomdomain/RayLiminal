@@ -6,6 +6,17 @@ var two_fingers := false
 var travel := 0.0
 var scroll_amount := 0.0
 var gesture_button := 0
+var hold := Timer.new()
+
+
+func _ready() -> void:
+	hold.one_shot = true
+	hold.wait_time = 0.45
+	hold.timeout.connect(func() -> void:
+		if fingers.size() == 1 and travel < 13 and gesture_button == 0:
+			_toggle_drag(MOUSE_BUTTON_LEFT)
+	)
+	add_child(hold)
 
 
 func _gui_input(event: InputEvent) -> void:
@@ -15,16 +26,26 @@ func _gui_input(event: InputEvent) -> void:
 				two_fingers = false
 				travel = 0.0
 				scroll_amount = 0.0
+				hold.start()
 			fingers[event.index] = event.position
 			two_fingers = two_fingers or fingers.size() > 1
+			if two_fingers:
+				hold.stop()
 		elif fingers.has(event.index):
 			fingers.erase(event.index)
-			if fingers.is_empty() and not two_fingers and travel < 13 and not event.canceled:
-				if gesture_button != 0:
-					_toggle_drag(gesture_button)
-				else:
-					controls.click(MOUSE_BUTTON_LEFT, true)
-					controls.click(MOUSE_BUTTON_LEFT, false)
+			if fingers.is_empty():
+				hold.stop()
+				if gesture_button == MOUSE_BUTTON_LEFT:
+					_toggle_drag(MOUSE_BUTTON_LEFT)
+				elif travel < 13 and not event.canceled:
+					if two_fingers and controls.arranging and not controls.show_apps:
+						_toggle_drag(MOUSE_BUTTON_RIGHT)
+					elif not two_fingers:
+						if gesture_button != 0:
+							_toggle_drag(gesture_button)
+						else:
+							controls.click(MOUSE_BUTTON_LEFT, true)
+							controls.click(MOUSE_BUTTON_LEFT, false)
 		accept_event()
 	elif event is InputEventScreenDrag and fingers.has(event.index):
 		travel += event.relative.length()
@@ -55,6 +76,7 @@ func _toggle_drag(button: int) -> void:
 
 
 func clear() -> void:
+	hold.stop()
 	fingers.clear()
 	gesture_button = 0
 	controls.cancel_drag()
