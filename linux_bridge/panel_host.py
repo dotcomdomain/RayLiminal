@@ -263,16 +263,17 @@ def recent_log(path):
 
 
 class Panel:
-    def __init__(self, x11, directory, args, desktop_profile=False, size=DEFAULT_SIZE, fps=60, frame_path=None):
+    def __init__(self, x11, directory, size=DEFAULT_SIZE, fps=60, frame_path=None):
         self.size = size
         self.fps = fps
         self.pacer = FramePacer(fps)
         self.frame_path = frame_path or directory / "frame.rgba"
         self.x11 = x11
         self.directory = directory
-        self.server = self.app = self.wm = self.connection = None
+        self.server = self.wm = self.connection = None
+        # Each app with its process and the name of its log.
+        self.apps = []
         self.snap_workspace = None
-        self.desktop_profile = desktop_profile
         self.sequence = 0
         self.bands = [b""] * BANDS
         self.pixels = bytearray(b"\xff" * (size[0] * size[1] * 4))
@@ -317,46 +318,6 @@ class Panel:
                 raise RuntimeError("Could not open the private X11 display.")
             self.root = x11.root(self.connection)
             self.wm = self.start_window_manager()
-            variables, args = split_desktop_command(args)
-            self.environment.update({key: value for key, value in variables.items() if key not in
-                                     ("DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET")})
-            program = Path(args[0]).name
-            snap_firefox = firefox_snap(args)
-            if snap_firefox and program != "snap" and shutil.which("snap"):
-                args = ["snap", "run", "firefox", *args[1:]]
-                program = "snap"
-            if snap_firefox:
-                # The Snap launcher can rediscover the desktop's Wayland socket
-                # and select it even after we remove WAYLAND_DISPLAY.
-                self.environment["DISABLE_WAYLAND"] = "1"
-                # Snap can read its common directory. Keep the per-panel cookie there so
-                # Firefox can authenticate without changing access to the X server.
-                common = Path.home() / "snap" / "firefox" / "common"
-                common.mkdir(mode=0o700, parents=True, exist_ok=True)
-                self.snap_workspace = Path(tempfile.mkdtemp(prefix="rayliminal-", dir=common))
-                snap_auth = self.snap_workspace / "authority"
-                shutil.copy(auth, snap_auth)
-                self.environment["XAUTHORITY"] = str(snap_auth)
-
-            if program in ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable"):
-                if not any(arg.startswith("--user-data-dir=") for arg in args[1:]):
-                    args.insert(1, "--user-data-dir=" + str(directory / "browser-profile"))
-            elif snap_firefox or program in ("firefox", "firefox-esr"):
-                index = 3 if program == "snap" else 1
-                if desktop_profile:
-                    # Use Firefox's normal profile selection and native profile lock.
-                    # A locked profile must never forward this launch to the desktop.
-                    args = [*args[:index], "--new-instance", *args[index:]]
-                elif not uses_explicit_firefox_profile(args):
-                    profile_root = self.snap_workspace if snap_firefox else directory
-                    profile = profile_root / "browser-profile"
-                    profile.mkdir()
-                    args = [*args[:index], "--profile", str(profile), *args[index:]]
-            elif program == "dolphin" and "--new-window" not in args[1:]:
-                args = [args[0], "--new-window", *args[1:]]
-            elif program == "xterm":
-                args = xterm_defaults(args)
-            self.app = self.spawn(args, "app.log")
         except Exception:
             self.close()
             auth.unlink(missing_ok=True)
@@ -366,14 +327,60 @@ class Panel:
             if write_fd >= 0:
                 os.close(write_fd)
 
+    def launch(self, app):
+        """Open an app on this screen, beside those that are already there."""
+        environment = self.environment.copy()
+        variables, args = split_desktop_command(app.argv)
+        environment.update({key: value for key, value in variables.items() if key not in
+                                 ("DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET")})
+        program = Path(args[0]).name
+        snap_firefox = firefox_snap(args)
+        if snap_firefox and program != "snap" and shutil.which("snap"):
+            args = ["snap", "run", "firefox", *args[1:]]
+            program = "snap"
+        if snap_firefox:
+            # The Snap launcher can rediscover the desktop's Wayland socket
+            # and select it even after we remove WAYLAND_DISPLAY.
+            environment["DISABLE_WAYLAND"] = "1"
+            # Snap can read its common directory. Keep the cookie there so
+            # Firefox can authenticate without changing access to the X server.
+            common = Path.home() / "snap" / "firefox" / "common"
+            common.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if self.snap_workspace is None:
+                self.snap_workspace = Path(tempfile.mkdtemp(prefix="rayliminal-", dir=common))
+                shutil.copy(self.directory / "authority", self.snap_workspace / "authority")
+            environment["XAUTHORITY"] = str(self.snap_workspace / "authority")
+
+        if program in ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable"):
+            if not any(arg.startswith("--user-data-dir=") for arg in args[1:]):
+                args.insert(1, "--user-data-dir=" + str(self.directory / "browser-profile"))
+        elif snap_firefox or program in ("firefox", "firefox-esr"):
+            index = 3 if program == "snap" else 1
+            if app.desktop_profile:
+                # Use Firefox's normal profile selection and native profile lock.
+                # A locked profile must never forward this launch to the desktop.
+                args = [*args[:index], "--new-instance", *args[index:]]
+            elif not uses_explicit_firefox_profile(args):
+                profile_root = self.snap_workspace if snap_firefox else self.directory
+                profile = profile_root / "browser-profile"
+                profile.mkdir(exist_ok=True)
+                args = [*args[:index], "--profile", str(profile), *args[index:]]
+        elif program == "dolphin" and "--new-window" not in args[1:]:
+            args = [args[0], "--new-window", *args[1:]]
+        elif program == "xterm":
+            args = xterm_defaults(args)
+        log = f"app-{len(list(self.directory.glob('app-*.log')))}.log"
+        process = self.spawn(args, log, environment)
+        self.apps.append((app, process, log))
+
     def start_window_manager(self):
         config = self.directory / "openbox.xml"
         config.write_text(OPENBOX_CONFIG, encoding="utf-8")
         return self.spawn(["openbox", "--config-file", str(config)], "wm.log")
 
-    def spawn(self, argv, log):
+    def spawn(self, argv, log, environment=None):
         with (self.directory / log).open("wb") as output:
-            return subprocess.Popen(argv, env=self.environment, stdin=subprocess.DEVNULL,
+            return subprocess.Popen(argv, env=environment or self.environment, stdin=subprocess.DEVNULL,
                                     stdout=output, stderr=output, start_new_session=True)
 
     def frame(self):
@@ -472,10 +479,9 @@ class Panel:
             x11.key(connection, shift, 0, 0)
         x11.sync(connection, 0)
 
-    def quit_desktop_firefox(self):
+    def press_together(self, *names):
         x11, connection = self.x11, self.connection
-        # Ask the window manager to close Firefox normally so it can save the session.
-        keys = [x11.keycode(connection, x11.keysym(key)) for key in (b"Alt_L", b"F4")]
+        keys = [x11.keycode(connection, x11.keysym(name)) for name in names]
         if not all(keys):
             return
         for key in keys:
@@ -483,15 +489,26 @@ class Panel:
         for key in reversed(keys):
             x11.key(connection, key, 0, 30)
         x11.sync(connection, 0)
-        try:
-            self.app.wait(timeout=4)
-        except subprocess.TimeoutExpired:
-            pass
+
+    def switch_app(self):
+        # Openbox goes through the windows from the least recently used one, so repeating this shows each of them.
+        self.press_together(b"Alt_L", b"Shift_L", b"Tab")
+
+    def quit_desktop_firefox(self):
+        """Close windows normally until Firefox has ended, so that it can save the session."""
+        for app, process, _ in self.apps:
+            if app.desktop_profile and process.poll() is None:
+                for _ in self.apps:
+                    self.press_together(b"Alt_L", b"F4")
+                    try:
+                        process.wait(timeout=4 / len(self.apps))
+                        break
+                    except subprocess.TimeoutExpired:
+                        pass
 
     def close(self):
-        if self.desktop_profile and self.connection and self.app and self.app.poll() is None:
-            if self.server.poll() is None:
-                self.quit_desktop_firefox()
+        if self.connection and self.server.poll() is None:
+            self.quit_desktop_firefox()
         if self.connection:
             if self.server.poll() is None:
                 self.x11.close(self.connection)
@@ -500,7 +517,7 @@ class Panel:
                 # every other panel, when that server is gone.
                 os.close(self.x11.socket(self.connection))
             self.connection = None
-        for child in (self.app, self.wm, self.server):
+        for child in (*(process for _, process, _ in self.apps), self.wm, self.server):
             if child is None:
                 continue
             try:
@@ -637,7 +654,7 @@ def main(instance, parent):
                         start_shortcuts()
                     elif action == "launch":
                         if index in slots:
-                            raise ValueError("Stop the current panel before launching another app in it.")
+                            raise ValueError("This screen is already open.")
                         directory = instance / f"panel-{index}"
                         if directory.exists():
                             shutil.rmtree(directory)
@@ -647,7 +664,9 @@ def main(instance, parent):
                                                          frame_path=frame_path)
                             last_status = display_status("Choose a source in the system sharing dialog.")
                             continue
-                        if request["app_id"] == SCREEN_ID:
+                        if request["app_id"] != SCREEN_ID:
+                            raise ValueError("Unknown screen source.")
+                        if request["managed"]:
                             if any(isinstance(other, DesktopCapture) and other.managed and not other.ready
                                    for other in slots.values()):
                                 raise ValueError("Wait until the last screen is ready.")
@@ -657,21 +676,10 @@ def main(instance, parent):
                             continue
                         if not shutil.which("Xvfb"):
                             raise RuntimeError("Xvfb is required for app panels. On Debian or Ubuntu, run: sudo apt install xvfb")
-                        app = desktop_apps().get(request["app_id"])
-                        if app is None:
-                            last_status = display_status("The selected app is no longer available.")
-                            continue
-                        args = app.argv
-                        if not args:
-                            raise ValueError("Enter a Linux app command.")
-                        if not shutil.which(args[0]):
-                            last_status = display_status("App executable not found: %s. Install it or enter another command.", args[0])
-                            continue
                         if x11 is None:
                             x11 = X11()
-                        slots[index] = Panel(x11, directory, args, desktop_profile=app.desktop_profile, size=size, fps=fps,
-                                             frame_path=frame_path)
-                        last_status = display_status("Panel %d running on %s.", index + 1, slots[index].display)
+                        slots[index] = Panel(x11, directory, size=size, fps=fps, frame_path=frame_path)
+                        last_status = display_status("Screen ready. Choose an app for it.")
                     elif action == "stop" and index in slots:
                         slot = slots.pop(index)
                         slot.close()
@@ -694,6 +702,15 @@ def main(instance, parent):
                             atomic_write(slot.directory / filename, json.dumps(request).encode())
                     elif not isinstance(slots.get(index), Panel):
                         continue
+                    elif action == "open_app":
+                        app = desktop_apps().get(request["app_id"])
+                        if app is None:
+                            last_status = display_status("The selected app is no longer available.")
+                            continue
+                        slots[index].launch(app)
+                        last_status = display_status("Opening %s.", app.name)
+                    elif action == "switch_app":
+                        slots[index].switch_app()
                     elif action == "gesture":
                         slots[index].mouse(request["start"], request["end"], request["duration"])
                     elif action == "pointer":
@@ -726,7 +743,8 @@ def main(instance, parent):
                         if failure is None:
                             continue
                     else:
-                        failure = update_app_panel(index, panel)
+                        failure = update_screen(index, panel)
+                        last_status = remove_ended_apps(panel) or last_status
                 except (OSError, RuntimeError) as error:
                     failure = display_status(str(error))
                 if failure is not None:
@@ -777,18 +795,28 @@ def has_ended(child):
     return False
 
 
-def update_app_panel(index, panel):
-    children = ((panel.server, "xvfb.log"), (panel.wm, "wm.log"), (panel.app, "app.log"))
-    failed_log = next((name for child, name in children
-                       if (has_ended(child) if child is panel.app else child.poll() is not None)), None)
+def remove_ended_apps(panel):
+    """The screen stays when its apps close. Return what to say about one that failed."""
+    message = None
+    for entry in [entry for entry in panel.apps if has_ended(entry[1])]:
+        panel.apps.remove(entry)
+        app, process, log = entry
+        if process.returncode:
+            message = display_status("%s closed. %s", app.name, recent_log(panel.directory / log))
+    return message
+
+
+def update_screen(index, panel):
+    children = ((panel.server, "xvfb.log"), (panel.wm, "wm.log"))
+    failed_log = next((name for child, name in children if child.poll() is not None), None)
     if failed_log is None:
         panel.frame()
         return None
     log = panel.directory / failed_log
     details = recent_log(log)
     if details:
-        return display_status("Panel %d exited. %s", index + 1, details)
-    return display_status("Panel %d exited. See %s.", index + 1, str(log))
+        return display_status("Screen %d closed. %s", index + 1, details)
+    return display_status("Screen %d closed. See %s.", index + 1, str(log))
 
 
 if __name__ == "__main__":

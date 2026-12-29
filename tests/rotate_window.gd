@@ -80,7 +80,7 @@ func check_app() -> void:
 	main._restore_zoom()
 	check("turns with its picture", space.is_portrait(0))
 	toolbar.fire_action(6)
-	check("offered in window tools", toolbar.entries[0] == {"id": "turn", "label": "Turn to landscape"})
+	check("offered in window tools", {"id": "turn", "label": "Turn to landscape"} in toolbar.entries)
 	main._save_layout()
 	saved.load(path)
 	check("saved", saved.get_value("sources", "0")["portrait"] == true)

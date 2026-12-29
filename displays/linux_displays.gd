@@ -136,7 +136,7 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 	setup_notice.hide()
 	contents.add_child(setup_notice)
 	set_process(false)
-	if not adds_screens():
+	if not managed_desktop:
 		_refresh_apps()
 
 
@@ -426,7 +426,20 @@ func app_entries() -> Array:
 
 
 func adds_screens() -> bool:
-	return managed_desktop
+	return true
+
+
+func needs_launcher(id: int) -> bool:
+	return not managed_desktop and id >= 0 and id not in desktop_windows
+
+
+func open_on_screen(id: int, app: String) -> void:
+	remember_app(app)
+	_command("open_app", id, {"app_id": app})
+
+
+func switch_app(id: int) -> void:
+	_command("switch_app", id)
 
 
 func share_entries() -> Array:
@@ -438,31 +451,29 @@ func share_entries() -> Array:
 
 ## Workspaces from older versions have an app in each window.
 func saved_app(app: String) -> String:
-	return SCREEN if adds_screens() and app not in [DESKTOP_WINDOW, DESKTOP_MONITOR] else app
+	return app if app in [DESKTOP_WINDOW, DESKTOP_MONITOR] else SCREEN
 
 
 func close_label(id: int) -> String:
-	if id in desktop_monitors:
-		return "Remove screen"
 	if id in desktop_windows:
 		return "Stop sharing"
-	return "Close app" if id in active else "Close window"
+	return "Remove screen" if id in active else "Close window"
 
 
 func launch_app_panel(id: int, app: String) -> void:
 	if id < 0:
 		return
-	var capture := {"app_id": app, "size": [capture_size.x, capture_size.y], "fps": capture_rate}
-	if app == SCREEN and not (missing_dependencies.is_empty() and dependency_problem.is_empty()):
+	var capture := {"app_id": app, "size": [capture_size.x, capture_size.y], "fps": capture_rate, "managed": managed_desktop}
+	if app == SCREEN and managed_desktop and not (missing_dependencies.is_empty() and dependency_problem.is_empty()):
 		status.text = "Install Linux support from the Displays settings first."
-	elif app in [SCREEN, DESKTOP_WINDOW, DESKTOP_MONITOR] or pid > 0 or _check_dependencies():
+	elif managed_desktop or app != SCREEN or pid > 0 or _check_dependencies():
 		_command("launch", id, capture)
 
 
 func high_rate_note() -> String:
 	if managed_desktop:
 		return "Plasma limits screens to 60 FPS. Shared monitors and windows can reach 120."
-	return "App windows get as close to 120 FPS as this computer allows. A lower resolution helps."
+	return "Screens get as close to 120 FPS as this computer allows. A lower resolution helps."
 
 
 func has_launch_failed(id: int) -> bool:

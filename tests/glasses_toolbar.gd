@@ -10,6 +10,8 @@ class FakeDisplays extends DisplayPanels:
 	var answers: Array = []
 	var news := ""
 	var screens := false
+	var launcher := false
+	var on_screen: Array = []
 
 	func pending_window_choice() -> Dictionary:
 		return question
@@ -23,6 +25,15 @@ class FakeDisplays extends DisplayPanels:
 
 	func adds_screens() -> bool:
 		return screens
+
+	func needs_launcher(_id: int) -> bool:
+		return launcher
+
+	func open_on_screen(id: int, app: String) -> void:
+		on_screen.append([id, app])
+
+	func switch_app(id: int) -> void:
+		on_screen.append(id)
 
 
 func _initialize() -> void:
@@ -63,6 +74,17 @@ func run() -> void:
 	toolbar.fire_action(2)
 	var added := not toolbar.show_apps and opened == [displays.SCREEN, displays.SCREEN]
 
-	var passed := asked and answered and readable and launcher and added
-	print("Glasses toolbar questions and messages: ", "passed" if passed else [asked, answered, readable, launcher, added])
+	# Without a usable launcher on the desktop, ours opens the apps on the screen.
+	displays.launcher = true
+	displays.panel_index = func() -> int: return 4
+	toolbar.fire_action(2)
+	var chooses := toolbar.show_apps and opened.size() == 3
+	toolbar._open_app({"id": "kate.desktop", "label": "Kate"})
+	toolbar.fire_action(6)
+	var offered := toolbar.entries.slice(0, 2).map(func(entry: Dictionary) -> String: return entry["id"]) == ["open_app", "switch_app"]
+	toolbar.activate(1)
+	var on_screen := opened.size() == 3 and displays.on_screen == [[4, "kate.desktop"], 4]
+
+	var passed := asked and answered and readable and launcher and added and chooses and offered and on_screen
+	print("Glasses toolbar questions and messages: ", "passed" if passed else [asked, answered, readable, launcher, added, chooses, offered, on_screen])
 	quit(0 if passed else 1)

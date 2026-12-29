@@ -337,16 +337,22 @@ func activate(index := -1) -> void:
 		_open_app(entry)
 	else:
 		close_menu()
-		if id == "keyboard":
-			keyboard_visible = not keyboard_visible
-		else:
-			var value: int = adapter.panel_ids.find(adapter.panel_index.call())
-			adapter.workspace_action.emit(id, entry.get("value", value))
+		var panel: int = adapter.panel_index.call()
+		match id:
+			"keyboard": keyboard_visible = not keyboard_visible
+			"open_app": _open_launcher()
+			"switch_app": adapter.switch_app(panel)
+			_: adapter.workspace_action.emit(id, entry.get("value", adapter.panel_ids.find(panel)))
 
 
 func _open_app(entry: Dictionary) -> void:
 	close_menu()
-	adapter.open_app_requested.emit(str(entry["id"]), str(entry["label"]))
+	var id := str(entry["id"])
+	var panel: int = adapter.panel_index.call()
+	if adapter.needs_launcher(panel) and not id.begins_with("rayliminal:"):
+		adapter.open_on_screen(panel, id)
+	else:
+		adapter.open_app_requested.emit(id, str(entry["label"]))
 	show_status_until = Time.get_ticks_msec() + 12000
 
 
@@ -438,6 +444,8 @@ func fire_action(index: int) -> void:
 			close_menu()
 			if adapter.adds_screens():
 				_open_app({"id": adapter.SCREEN, "label": ""})
+				if adapter.needs_launcher(adapter.panel_index.call()):
+					_open_launcher()
 			elif opening:
 				_open_launcher()
 		3:
@@ -469,6 +477,9 @@ func fire_action(index: int) -> void:
 				entries.push_front({"id": "follow", "label": _follow_label(selected)})
 			if adapter.can_turn_window(id):
 				entries.push_front({"id": "turn", "label": _turn_label(selected)})
+			if adapter.needs_launcher(id):
+				entries.push_front({"id": "switch_app", "label": tr("Switch app")})
+				entries.push_front({"id": "open_app", "label": tr("Open app")})
 			if vr_controls:
 				entries.push_front({"id": "keyboard", "label": tr("Keyboard")})
 	queue_redraw()

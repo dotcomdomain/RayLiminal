@@ -95,9 +95,22 @@ func app_entries() -> Array:
 	return []
 
 
-## Screens are empty. The apps on them come from the desktop's own launcher.
+## Screens are empty at first. A desktop that can use them opens apps there with its own launcher.
 func adds_screens() -> bool:
 	return false
+
+
+## On other desktops this launcher opens the apps on a screen.
+func needs_launcher(_id: int) -> bool:
+	return false
+
+
+func open_on_screen(_id: int, _app: String) -> void:
+	pass
+
+
+func switch_app(_id: int) -> void:
+	pass
 
 
 ## Entries for Window tools that open something, with the same keys as app entries.
