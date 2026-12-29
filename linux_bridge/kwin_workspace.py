@@ -56,12 +56,17 @@ const ready = registerShortcut("RayLiminalReleasePointer", "Release RayLiminal p
 send(ready ? "ready" : "unavailable");
 """ % (SWITCH_ACTION, SWITCH_KEY)
 
-# Runs only while keyboard and mouse are in the glasses.
+# Runs as long as the glasses view is open, and starts again when keyboard and mouse change sides.
 PLACE_WINDOWS = OUTPUT_KINDS + """
 // Plasma opens its launcher on a screen with a panel, and new windows follow the launcher.
-// Bring both to the screen in the glasses that has the mouse, or had it before the toolbar.
+// In the glasses, bring both to the screen that has the mouse, or had it before the toolbar.
+// On the desktop, KWin may still use the screen in the glasses that was active last.
 let last = "";
-const nameInUse = () => {
+const nameFor = window => {
+    if (target.side === "desktop") {
+        const normal = isNormal(window.output) ? window.output : workspace.screens.find(isNormal);
+        return normal ? normal.name : "";
+    }
     const output = outputUnder(workspace.cursorPos);
     if (isVirtual(output)) return output.name;
     if (!showsScene(output)) return "";
@@ -72,8 +77,9 @@ workspace.windowActivated.connect(window => {
     if (window && isVirtual(window.output)) last = window.output.name;
 });
 workspace.windowAdded.connect(window => {
-    const name = nameInUse();
-    if (!name || window.pid === target.pid || window.transient || !(window.normalWindow || window.appletPopup)) return;
+    if (window.pid === target.pid || window.transient || !(window.normalWindow || window.appletPopup)) return;
+    const name = nameFor(window);
+    if (!name) return;
     const move = () => {
         const output = workspace.screens.find(candidate => candidate.name === name);
         if (output && window.output !== output) workspace.sendClientToScreen(window, output);

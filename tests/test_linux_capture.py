@@ -452,7 +452,7 @@ class InputSwitchTests(unittest.TestCase):
 
         def start(_script, target, receive, name):
             if name == "rayliminal-place":
-                started.append("place")
+                started.append("place " + target["side"])
                 return lambda: started.append("leave")
             started.append((target["side"], target["resume"], target["pid"]))
             receive({"resume": "{app}" if target["side"] == "desktop" else "", "dx": -900, "dy": 0})
@@ -469,8 +469,8 @@ class InputSwitchTests(unittest.TestCase):
                 switch.check()
                 while idle:
                     idle.pop()()
-            self.assertEqual(started, ["place", "leave", ("desktop", "", 42), "stopped",
-                                       "place", ("glasses", "{app}", 42), "stopped"])
+            self.assertEqual(started, ["place glasses", "leave", "place desktop", ("desktop", "", 42), "stopped",
+                                       "leave", "place glasses", ("glasses", "{app}", 42), "stopped"])
             self.assertEqual(json.loads((directory / "pointer-move.json").read_text()), {"dx": -900, "dy": 0})
             workspace.start = unittest.mock.Mock(side_effect=RuntimeError("no KWin"))
             desktop_window.write_json(directory / "input-side.json", {"serial": 3, "side": "desktop"})

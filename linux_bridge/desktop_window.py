@@ -628,7 +628,7 @@ class InputSwitch:
         self.pending = None
         self.resume = ""
         self.place = None
-        self.place_windows(True)
+        self.place_windows("glasses")
 
     def check(self):
         try:
@@ -646,19 +646,19 @@ class InputSwitch:
                 print(f"Switching keyboard and mouse failed: {error}", file=sys.stderr)
         return True
 
-    def place_windows(self, active):
-        """Bring the launcher and new windows into the glasses, or leave them where KDE puts them."""
+    def place_windows(self, side):
+        """Open the launcher and new windows on the side that has keyboard and mouse. None ends it."""
         from kwin_workspace import PLACE_WINDOWS
 
         if self.place:
             self.place()
-        self.place = self.workspace.start(PLACE_WINDOWS, {"pid": self.parent}, lambda _result: None,
-                                          "rayliminal-place") if active else None
+        self.place = self.workspace.start(PLACE_WINDOWS, {"side": side, "pid": self.parent},
+                                          lambda _result: None, "rayliminal-place") if side else None
 
     def apply(self, side):
         from kwin_workspace import FOCUS
 
-        self.place_windows(side == "glasses")
+        self.place_windows(side)
 
         def receive(result):
             if side == "desktop":
@@ -709,7 +709,7 @@ def run_shortcuts(portal, directory, parent):
         workspace.run(SHORTCUTS, {"pid": parent}, on_event=on_event)
     finally:
         portal.glib.source_remove(timer)
-        switch.place_windows(False)
+        switch.place_windows(None)
         (directory / "release-ready").unlink(missing_ok=True)
 
 
