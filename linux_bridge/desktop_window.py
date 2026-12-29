@@ -326,6 +326,7 @@ class VirtualMonitor:
         self.scale = 1.0
         self.source = None
         self.requested = chosen
+        self.turning = None
         self.stop = workspace.watch_size(output, self.resized)
 
     def resized(self, state):
@@ -335,11 +336,34 @@ class VirtualMonitor:
         self.portal.stream_size = (width, height)
         self.pixels = (round(width * state["scale"]), round(height * state["scale"]))
         self.scale = state["scale"]
+        if self.turning:
+            if not self.has_chosen_shape():
+                return
+            self.turning = None
         size = request_size(self.chosen, self.pixels)
         if size != self.requested:
             self.requested = size
             if self.source:
                 self.source(size)
+
+    def has_chosen_shape(self):
+        return (self.pixels[1] > self.pixels[0]) == (self.chosen[1] > self.chosen[0])
+
+    def turn(self, portrait):
+        """Ask for a tall or a wide monitor. The app on it lays itself out again."""
+        self.chosen = self.requested = tuple(sorted(self.chosen, reverse=not portrait))
+        self.turning = time.monotonic() + 3
+        self.source(self.chosen)
+
+    def check_turn(self):
+        if self.turning and time.monotonic() >= self.turning:
+            self.turning = None
+            if self.pixels and not self.has_chosen_shape():
+                # Before Plasma 6.8 a virtual monitor cannot change its size.
+                self.chosen = self.chosen[::-1]
+                self.requested = request_size(self.chosen, self.pixels)
+                self.source(self.requested)
+                self.portal.report("This window could not be turned. That needs Plasma 6.8 or newer.")
 
     def is_ready(self):
         return self.requested == self.chosen and self.scale == 1
@@ -356,6 +380,15 @@ class VirtualMonitor:
         if self.pixels and not self.is_ready():
             self.workspace.reset_output(self.output)
             self.wait(self.is_ready, 2)
+
+
+def take_request(path):
+    """Read and remove a request of the panel host."""
+    request = path.with_suffix(".processing")
+    path.replace(request)
+    contents = json.loads(request.read_text())
+    request.unlink()
+    return contents
 
 
 def frame_pipeline(gst, source, width, height):
@@ -437,6 +470,7 @@ def capture(portal, gst, directory, width, height, app_path=None, fps=60, frame_
         pending = frame_path.with_suffix(".tmp")
         pacer = FramePacer(fps)
         app_request = directory / "app.json"
+        turn_request = directory / "turn.json"
         sizes = None
         if workspace:
             place_app(workspace, app_path, output)
@@ -451,16 +485,17 @@ def capture(portal, gst, directory, width, height, app_path=None, fps=60, frame_
             if event or portal.closed or portal.cancelled:
                 break
             if workspace and app_request.exists():
-                request = app_request.with_suffix(".processing")
-                app_request.replace(request)
-                requested = json.loads(request.read_text())
-                request.unlink()
+                requested = take_request(app_request)
                 try:
                     place_app(workspace, requested["path"], output)
                     message = "App ready. Its window is on the desktop monitor."
                 except (RuntimeError, portal.glib.Error) as error:
                     message = str(error)
                 write_status(directory, message)
+            if monitor:
+                if turn_request.exists():
+                    monitor.turn(take_request(turn_request)["portrait"])
+                monitor.check_turn()
             if workspace:
                 for path in sorted(directory.glob("*.input")):
                     try:

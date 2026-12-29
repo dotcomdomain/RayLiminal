@@ -275,6 +275,7 @@ func _workspace_action(action: String, index: int) -> void:
 				displays.switch_window(panel_ids[index], str(window_sources[index].get("app", "")))
 		"maximize": _toggle_zoom(index)
 		"follow": _toggle_follow(index)
+		"turn": _turn_window(index)
 		"profiles": _open_profiles()
 		"reset": _reset_layout()
 		"spacing": _set_spacing(clampf(spacing + index, 42, 67))
@@ -388,6 +389,16 @@ func _toggle_follow(index: int) -> void:
 	if index < 0 or index >= panel_ids.size():
 		return
 	workspace.follow(-1 if workspace.followed() == index else index, _view_basis())
+	save_timer.start()
+
+
+## The window itself becomes tall or wide as soon as its picture does.
+func _turn_window(index: int) -> void:
+	if index < 0 or index >= panel_ids.size() or not displays.can_turn_window(panel_ids[index]):
+		return
+	var portrait: bool = not workspace.is_portrait(index)
+	window_sources[index]["portrait"] = portrait
+	displays.turn_window(panel_ids[index], portrait)
 	save_timer.start()
 
 
@@ -697,6 +708,8 @@ func _restore_next_app() -> void:
 		var index := panel_ids.find(id)
 		if index >= 0:
 			displays.launch_app_panel(id, window_sources[index]["app"])
+			if window_sources[index].get("portrait") == true:
+				displays.turn_window(id, true)
 			restoring_id = id
 			restore_deadline = now + 120000
 			return
