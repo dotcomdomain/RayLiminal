@@ -30,6 +30,8 @@ FRAME_HEADER = struct.Struct("<III")
 PERSIST_UNTIL_REVOKED = 2
 RESTORE_SECONDS = 3
 PORTAL_SIZE = (1920, 1080)
+SWITCH_ACTION = "RayLiminalSwitchInput"
+SWITCH_KEY = "Meta+Shift+G"
 PERMISSION_NOTICE = ("KDE asks once if RayLiminal may control the pointer and keyboard. The question opens on "
                      "your desktop. Allow it and leave the checkbox selected.")
 PERMISSION_EXPIRED = "The saved KDE permission is no longer valid. Answer the KDE question on your desktop."
@@ -263,6 +265,10 @@ class ScreenCast:
             keysym = int(request["keysym"])
             for state in (1, 0):
                 self.call(REMOTE_DESKTOP, "NotifyKeyboardKeysym", variant("(oa{sv}iu)", (*args, keysym, state)))
+            return
+        if request["action"] == "portal_motion":
+            self.call(REMOTE_DESKTOP, "NotifyPointerMotion",
+                      variant("(oa{sv}dd)", (*args, float(request["dx"]), float(request["dy"]))))
             return
         width, height = self.stream_size or capture_size
         x, y = request["xy"]
@@ -570,10 +576,92 @@ def place_app(workspace, desktop_file, output):
     workspace.place(application, output)
 
 
-def register_release_shortcut(portal, directory):
-    from kwin_workspace import Workspace
+def key_label(keys):
+    """Name the first shortcut that KDE reports. The numbers are Qt key codes."""
+    code = next((key for key in keys if key), 0)
+    key = code & 0x01FFFFFF
+    names = {0x01000000: "Esc", 0x01000001: "Tab", 0x01000003: "Backspace", 0x01000004: "Return", 0x20: "Space",
+             0x01000006: "Ins", 0x01000007: "Del", 0x01000010: "Home", 0x01000011: "End", 0x01000012: "Left",
+             0x01000013: "Up", 0x01000014: "Right", 0x01000015: "Down", 0x01000016: "PgUp", 0x01000017: "PgDown"}
+    name = names.get(key) or (f"F{key - 0x0100002F}" if 0x01000030 <= key < 0x01000053
+                              else chr(key) if 0x20 < key < 0x7F else "")
+    modifiers = ((0x10000000, "Meta"), (0x04000000, "Ctrl"), (0x08000000, "Alt"), (0x02000000, "Shift"))
+    return "+".join([label for mask, label in modifiers if code & mask] + [name]) if name else ""
 
-    script = """
+
+class InputSwitch:
+    """Move keyboard and pointer when the glasses view says which side has them now."""
+
+    def __init__(self, workspace, directory, parent):
+        self.workspace, self.directory, self.parent = workspace, directory, parent
+        self.serial = 0
+        self.pending = None
+        self.resume = ""
+
+    def check(self):
+        try:
+            state = json.loads((self.directory / "input-side.json").read_text())
+        except (OSError, ValueError):
+            return True
+        if state["serial"] != self.serial:
+            # The effect lets go of the pointer within a frame or two. Move it only after that.
+            self.serial, self.pending = state["serial"], state["side"]
+        elif self.pending:
+            side, self.pending = self.pending, None
+            try:
+                self.apply(side)
+            except (RuntimeError, self.workspace.glib.Error) as error:
+                print(f"Switching keyboard and mouse failed: {error}", file=sys.stderr)
+        return True
+
+    def apply(self, side):
+        from kwin_workspace import FOCUS, VIRTUAL_PREFIX
+
+        def receive(result):
+            if side == "desktop":
+                self.resume = result["resume"]
+            if result["dx"] or result["dy"]:
+                write_json(self.directory / "pointer-move.json", {"dx": result["dx"], "dy": result["dy"]})
+            self.workspace.glib.idle_add(finish)
+
+        def finish():
+            stop()
+            return False
+
+        stop = self.workspace.start(FOCUS, {"side": side, "pid": self.parent, "prefix": VIRTUAL_PREFIX,
+                                            "resume": self.resume}, receive, "rayliminal-input-" + side)
+
+    def key(self):
+        """The shortcut can be changed in KDE's settings, so ask for the current one."""
+        try:
+            keys, = self.workspace.call(
+                "/kglobalaccel", "org.kde.KGlobalAccel", "shortcut",
+                self.workspace.glib.Variant("(as)", (["kwin", SWITCH_ACTION, "KWin", SWITCH_ACTION],)), "(ai)",
+                service="org.kde.kglobalaccel").unpack()
+            return key_label(keys)
+        except self.workspace.glib.Error:
+            return SWITCH_KEY
+
+
+def register_release_shortcut(portal, directory, parent):
+    from kwin_workspace import VIRTUAL_PREFIX, Workspace
+
+    workspace = Workspace(portal, directory)
+    switch = InputSwitch(workspace, directory, parent)
+    script = f"""
+registerShortcut("{SWITCH_ACTION}", "Switch keyboard and mouse between RayLiminal and the desktop",
+                 "{SWITCH_KEY}", () => send(otherSide()));
+""" + """
+// The mouse may still be on a normal screen because it never entered the glasses view.
+function otherSide() {
+    const scene = workspace.windowList().find(window =>
+        window.pid === target.pid && String(window.caption) === "RayLiminal Spatial Output");
+    const {x, y} = workspace.cursorPos;
+    const output = workspace.screens.find(({geometry: area}) =>
+        x >= area.x && x < area.x + area.width && y >= area.y && y < area.y + area.height);
+    const inGlasses = output && scene && (output === scene.output || output.name.startsWith(target.prefix));
+    return inGlasses ? "desktop" : "glasses";
+}
 const ready = registerShortcut("RayLiminalReleasePointer", "Release RayLiminal pointer",
                                "Meta+Shift+Escape", () => send("release"));
 send(ready ? "ready" : "unavailable");
@@ -581,14 +669,19 @@ send(ready ? "ready" : "unavailable");
     def on_event(event):
         if event == "ready":
             (directory / "release-ready").touch()
+            write_json(directory / "switch-key.json", switch.key())
+        elif event in {"desktop", "glasses"}:
+            write_json(directory / "switch-request", event)
         elif event == "release":
             (directory / "release-request").touch()
         elif event == "unavailable":
             portal.cancel(None)
 
+    timer = portal.glib.timeout_add(100, switch.check)
     try:
-        Workspace(portal, directory).run(script, on_event=on_event)
+        workspace.run(script, {"pid": parent, "prefix": VIRTUAL_PREFIX}, on_event=on_event)
     finally:
+        portal.glib.source_remove(timer)
         (directory / "release-ready").unlink(missing_ok=True)
 
 
@@ -602,6 +695,7 @@ def main():
     parser.add_argument("--frame", type=Path)
     parser.add_argument("--permission", type=Path)
     parser.add_argument("--release-shortcut", type=Path)
+    parser.add_argument("--parent", type=int, default=0)
     parser.add_argument("--app", metavar="DESKTOP_FILE")
     parser.add_argument("directory", nargs="?", type=Path)
     parser.add_argument("width", nargs="?", type=int)
@@ -614,7 +708,7 @@ def main():
             print("[]")
         elif args.release_shortcut:
             portal = ScreenCast(gio, glib)
-            register_release_shortcut(portal, args.release_shortcut)
+            register_release_shortcut(portal, args.release_shortcut, args.parent)
         elif not args.check:
             if args.directory is None or not args.width or not args.height:
                 parser.error("directory, width and height are required")

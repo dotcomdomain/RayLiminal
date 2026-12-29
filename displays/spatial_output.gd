@@ -2,11 +2,14 @@ extends Window
 ## A native window with its own camera viewing the shared spatial world.
 
 signal stopped
+signal input_wanted
 
 const HUD = preload("res://displays/glasses_controls.gd")
 var controls := HUD.new()
 var source: Camera3D
 var output_camera := Camera3D.new()
+# Keyboard and mouse are on the desktop. The view stays visible and only a click brings them back.
+var is_input_away := false
 
 
 func _ready() -> void:
@@ -72,6 +75,10 @@ func has_dialog() -> bool:
 
 
 func _handle_input(event: InputEvent) -> void:
+	if is_input_away:
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			input_wanted.emit()
+		return
 	if has_dialog():
 		# This window sees the dialog's input too. Nothing behind the dialog may react to it.
 		controls.cancel_drag()

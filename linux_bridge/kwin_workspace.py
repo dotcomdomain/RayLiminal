@@ -83,6 +83,37 @@ if (output) {
 }
 """
 
+FOCUS = """
+const scene = workspace.windowList().find(window =>
+    window.pid === target.pid && String(window.caption) === "RayLiminal Spatial Output");
+const isVirtual = output => output && output.name.startsWith(target.prefix);
+const onDesktop = output => output && !isVirtual(output) && !(scene && output === scene.output);
+const active = workspace.activeWindow;
+const result = {resume: active && isVirtual(active.output) ? String(active.internalId) : "", dx: 0, dy: 0};
+let area = null;
+if (target.side === "desktop") {
+    // The topmost window is the one that was used last.
+    const next = [...workspace.stackingOrder].reverse().find(window =>
+        window.normalWindow && !window.minimized && onDesktop(window.output)
+        && (window.onAllDesktops || window.desktops.includes(workspace.currentDesktop)));
+    const screen = workspace.screens.find(onDesktop);
+    area = next ? next.frameGeometry : screen ? screen.geometry : null;
+    workspace.activeWindow = next || null;
+} else if (scene) {
+    const app = workspace.windowList().find(window =>
+        String(window.internalId) === target.resume && isVirtual(window.output));
+    area = scene.frameGeometry;
+    workspace.activeWindow = app || scene;
+}
+const pointer = workspace.cursorPos;
+if (area && !(pointer.x >= area.x && pointer.x < area.x + area.width
+              && pointer.y >= area.y && pointer.y < area.y + area.height)) {
+    result.dx = area.x + area.width / 2 - pointer.x;
+    result.dy = area.y + area.height / 2 - pointer.y;
+}
+send(result);
+"""
+
 SINGLE_WINDOW = "This app can only have one window. Open it again and choose that window."
 
 

@@ -618,6 +618,18 @@ msgstr "点击无法传到此应用：KDE 特效 RayLiminal Spatial Pointer 未�
 msgid "Layout mode is on, so clicks do not reach the app. Choose App in the toolbar to use it."
 msgstr "当前为布局模式，点击不会传到应用。请在工具栏中选择「应用」来使用它。"
 
+msgid "%s switches keyboard and mouse between the glasses and the desktop."
+msgstr "%s 可在眼镜和桌面之间切换键盘和鼠标。"
+
+msgid "Keyboard and mouse are on the desktop. Press %s or click here to come back."
+msgstr "键盘和鼠标正在控制桌面。按 %s 或点击此处即可返回。"
+
+msgid "Keyboard and mouse are in the glasses."
+msgstr "键盘和鼠标正在控制眼镜画面。"
+
+msgid "the shortcut"
+msgstr "快捷键"
+
 msgid "Drag to resize"
 msgstr "拖动以调整大小"
 

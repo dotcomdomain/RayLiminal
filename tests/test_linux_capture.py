@@ -335,10 +335,54 @@ class MonitorShapeTests(unittest.TestCase):
                 "action": "portal_pointer", "button": 1, "pressed": True, "xy": [0.1, 0.25]})
         self.assertEqual(sent[0][1][-2:], (108.0, 480.0))
 
+    def test_pointer_moves_between_the_screens(self):
+        portal = FakePortal(None)
+        portal.session = "/session"
+        sent = []
+        portal.call = lambda _interface, method, parameters, *_: sent.append((method, parameters))
+        portal.forward_input(5, (1920, 1080), {"action": "portal_motion", "dx": -900, "dy": 20.5})
+        self.assertEqual(sent, [("NotifyPointerMotion", ("/session", {}, -900.0, 20.5))])
+
     def test_a_frame_keeps_the_received_shape(self):
         for received, expected in (((1080, 1920), (1080, 1920)), ((800, 600), (800, 600)),
                                    ((3840, 2160), (1920, 1080)), ((3440, 1440), (2226, 932))):
             self.assertEqual(desktop_window.frame_size((1920, 1080), received), expected)
+
+
+class InputSwitchTests(unittest.TestCase):
+    def test_names_the_shortcut_from_kde(self):
+        for keys, name in (([0x12000047], "Meta+Shift+G"), ([0, 0x1C000000 | 0x0100003B], "Meta+Ctrl+Alt+F12"),
+                           ([0x10000000 | 0x01000006], "Meta+Ins"), ([0], ""), ([], "")):
+            self.assertEqual(desktop_window.key_label(keys), name)
+
+    def test_follows_the_side_and_remembers_the_app(self):
+        started, idle = [], []
+        workspace = types.SimpleNamespace(glib=types.SimpleNamespace(Error=FakeGLib.Error, idle_add=idle.append))
+
+        def start(_script, target, receive, _name):
+            started.append((target["side"], target["resume"], target["pid"]))
+            receive({"resume": "{app}" if target["side"] == "desktop" else "", "dx": -900, "dy": 0})
+            return lambda: started.append("stopped")
+
+        workspace.start = start
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            switch = desktop_window.InputSwitch(workspace, directory, 42)
+            self.assertTrue(switch.check())
+            for serial, side in ((1, "desktop"), (1, "desktop"), (2, "glasses")):
+                desktop_window.write_json(directory / "input-side.json", {"serial": serial, "side": side})
+                switch.check()
+                switch.check()
+                while idle:
+                    idle.pop()()
+            self.assertEqual(started, [("desktop", "", 42), "stopped", ("glasses", "{app}", 42), "stopped"])
+            self.assertEqual(json.loads((directory / "pointer-move.json").read_text()), {"dx": -900, "dy": 0})
+            workspace.start = unittest.mock.Mock(side_effect=RuntimeError("no KWin"))
+            desktop_window.write_json(directory / "input-side.json", {"serial": 3, "side": "desktop"})
+            with patch.object(desktop_window.sys, "stderr"):
+                self.assertTrue(switch.check())
+                self.assertTrue(switch.check())
+            workspace.start.assert_called_once()
 
 
 class FakeWorkspace(kwin_workspace.Workspace):
