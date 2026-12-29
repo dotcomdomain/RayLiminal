@@ -304,8 +304,9 @@ def frame_size(chosen, received):
 def request_size(chosen, monitor):
     """The stream size to ask KWin for.
 
-    From Plasma 6.8 a virtual monitor takes the size that the stream asks for. On a rotated monitor
-    KWin instead squeezes the picture into that size, so then ask for the size the monitor has.
+    Plasma 6.8 and newer give a virtual monitor the size that the stream asks for. If the monitor is
+    rotated, the picture is squeezed into that size, so then ask for the size the monitor has.
+    Plasma 6.6 keeps the monitor's own size and also squeezes the picture of a rotated one.
     """
     if abs(chosen[0] * monitor[1] / (chosen[1] * monitor[0]) - 1) < 0.01:
         return chosen
@@ -327,6 +328,7 @@ class VirtualMonitor:
         self.source = None
         self.requested = chosen
         self.turning = None
+        self.rotated = False
         self.stop = workspace.watch_size(output, self.resized)
 
     def resized(self, state):
@@ -350,20 +352,30 @@ class VirtualMonitor:
         return (self.pixels[1] > self.pixels[0]) == (self.chosen[1] > self.chosen[0])
 
     def turn(self, portrait):
-        """Ask for a tall or a wide monitor. The app on it lays itself out again."""
-        self.chosen = self.requested = tuple(sorted(self.chosen, reverse=not portrait))
-        self.turning = time.monotonic() + 3
-        self.source(self.chosen)
+        """Make the monitor tall or wide. The app on it lays itself out again."""
+        self.chosen = tuple(sorted(self.chosen, reverse=not portrait))
+        if self.pixels and not self.has_chosen_shape():
+            # Rotating works on every Plasma version, also where a virtual monitor has one fixed size.
+            self.turning = time.monotonic() + 4
+            self.rotate(not self.rotated)
+
+    def rotate(self, rotated):
+        self.rotated = rotated
+        self.workspace.reset_output(self.output, "right" if rotated else "none")
 
     def check_turn(self):
         if self.turning and time.monotonic() >= self.turning:
             self.turning = None
-            if self.pixels and not self.has_chosen_shape():
-                # Before Plasma 6.8 a virtual monitor cannot change its size.
+            if not self.has_chosen_shape():
                 self.chosen = self.chosen[::-1]
-                self.requested = request_size(self.chosen, self.pixels)
-                self.source(self.requested)
-                self.portal.report("This window could not be turned. That needs Plasma 6.8 or newer.")
+                self.rotate(not self.rotated)
+                self.portal.report("This window could not be turned.")
+
+    def close(self):
+        self.stop()
+        if self.rotated:
+            # Plasma would remember it for the next virtual monitor.
+            self.rotate(False)
 
     def is_ready(self):
         return self.requested == self.chosen and self.scale == 1
@@ -391,7 +403,12 @@ def take_request(path):
     return contents
 
 
-def frame_pipeline(gst, source, width, height):
+def frame_pipeline(gst, source, width, height, shape=lambda: None):
+    """Pass on frames in the given shape, or else in the shape in which they arrive.
+
+    KWin always draws the whole virtual monitor into the stream. If the stream has another shape,
+    the picture arrives squeezed, and the shape of the monitor undoes that.
+    """
     pipeline = gst.parse_launch(
         f"{source} ! capsfilter name=source caps=video/x-raw ! videoconvert ! videoscale add-borders=false ! "
         "capsfilter name=panel caps=video/x-raw,format=RGBA ! "
@@ -399,17 +416,19 @@ def frame_pipeline(gst, source, width, height):
     )
     panel = pipeline.get_by_name("panel")
 
-    def follow_shape(_pad, info):
-        # This runs before the first frame of a new size continues, so no frame is ever stretched.
-        event = info.get_event()
-        if event.type == gst.EventType.CAPS:
-            size = frame_size((width, height), caps_size(event.parse_caps()))
+    size = None
+
+    def follow_shape(pad, _info):
+        # This runs in the stream's own thread before a frame continues, so no frame is ever stretched.
+        nonlocal size
+        wanted = frame_size((width, height), shape() or caps_size(pad.get_current_caps()))
+        if wanted != size:
+            size = wanted
             panel.set_property("caps", gst.Caps.from_string(
                 "video/x-raw,format=RGBA,pixel-aspect-ratio=1/1,width=%d,height=%d" % size))
         return gst.PadProbeReturn.OK
 
-    pipeline.get_by_name("source").get_static_pad("src").add_probe(
-        gst.PadProbeType.EVENT_DOWNSTREAM, follow_shape)
+    pipeline.get_by_name("source").get_static_pad("src").add_probe(gst.PadProbeType.BUFFER, follow_shape)
     return pipeline, pipeline.get_by_name("frames")
 
 
@@ -449,7 +468,8 @@ def capture(portal, gst, directory, width, height, app_path=None, fps=60, frame_
             (directory / "monitor-name").write_text(output)
             monitor = VirtualMonitor(portal, workspace, output, (width, height))
             monitor.prepare()
-        pipeline, sink = frame_pipeline(gst, f"pipewiresrc fd={fd} path={node}", width, height)
+        pipeline, sink = frame_pipeline(gst, f"pipewiresrc fd={fd} path={node}", width, height,
+                                        lambda: monitor and monitor.pixels)
         source = pipeline.get_by_name("source")
         if monitor:
             def ask_for(size):
@@ -532,7 +552,7 @@ def capture(portal, gst, directory, width, height, app_path=None, fps=60, frame_
         if workspace:
             workspace.give_back()
         if monitor:
-            monitor.stop()
+            monitor.close()
         if pipeline:
             pipeline.set_state(gst.State.NULL)
         os.close(fd)

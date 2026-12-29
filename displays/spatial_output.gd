@@ -66,7 +66,16 @@ func _sync_camera() -> void:
 	output_camera.set_perspective(source.fov, source.near, source.far)
 
 
+## A dialog such as Workspaces is drawn inside this window, above the scene.
+func has_dialog() -> bool:
+	return get_children().any(func(child: Node) -> bool: return child is Window and child.visible)
+
+
 func _handle_input(event: InputEvent) -> void:
+	if has_dialog():
+		# This window sees the dialog's input too. Nothing behind the dialog may react to it.
+		controls.cancel_drag()
+		return
 	if controls.handle_event(event):
 		set_input_as_handled()
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:

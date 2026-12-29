@@ -14,6 +14,8 @@ const TRACKING_SETUP := "--tracking"
 const TRACKING_READY := "Glasses tracking is allowed. Unplug the glasses and reconnect them."
 const DESKTOP_WINDOW := "rayliminal:desktop-window"
 const DESKTOP_MONITOR := "rayliminal:desktop-monitor"
+const POINTER_INSTALL := "Clicks cannot reach this app yet. In the main window, open Displays and choose Install KDE spatial pointer."
+const POINTER_ENABLE := "Clicks cannot reach this app: the KDE effect RayLiminal Spatial Pointer is not active. Turn it on in System Settings → Desktop Effects. If it is not listed there, this build does not include it."
 const FRAME_HEADER := 12
 var panel_sizes: Dictionary[int, Vector2i] = {}
 var presented_screen := Rect2i()
@@ -487,8 +489,8 @@ func pointer_input(hit: Vector3, button: int, pressed: bool) -> void:
 		if vr_input:
 			_command("portal_pointer", index, {"xy": [hit.x, hit.y], "button": button, "pressed": pressed})
 			return
-		if not native_pointer_active and button == MOUSE_BUTTON_LEFT and not pressed:
-			status.text = "Enable RayLiminal Spatial Pointer in KDE Desktop Effects."
+		if not native_pointer_active and button == MOUSE_BUTTON_LEFT and pressed:
+			spatial_output.controls.show_notice(POINTER_INSTALL if install_pointer.visible else POINTER_ENABLE)
 		return
 	if index not in active or index in desktop_windows or button < 0 or button > 5:
 		return
@@ -677,7 +679,9 @@ func _update_spatial_pointer() -> void:
 	if host.size.x <= 0.0 or host.size.y <= 0.0:
 		return
 	var panels: Array[Dictionary] = []
-	if not host.arranging and not host.show_apps:
+	# Without targets the pointer stays in this window, where menus and dialogs are.
+	var has_dialog := spatial_output.has_dialog()
+	if not host.arranging and not host.show_apps and not has_dialog:
 		for id: int in desktop_monitors:
 			var index := panel_ids.find(id)
 			var path := instance_dir.path_join("panel-%d/monitor-name" % id)
@@ -697,7 +701,8 @@ func _update_spatial_pointer() -> void:
 			if corners.size() == 4:
 				panels.append({"output": FileAccess.get_file_as_string(path), "corners": corners,
 					"depth": panel.global_position.distance_squared_to(camera.global_position)})
-	panels.append_array(title_targets(host.title_bars, host.size))
+	if not has_dialog:
+		panels.append_array(title_targets(host.title_bars, host.size))
 	panels.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["depth"] < b["depth"])
 	var pending := target + ".tmp"
 	var file := FileAccess.open(pending, FileAccess.WRITE)

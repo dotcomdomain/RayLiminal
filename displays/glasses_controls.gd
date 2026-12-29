@@ -40,12 +40,15 @@ var dragging := 0
 var start_hit := Vector3(0, 0, -1)
 var last_hit := Vector3(0, 0, -1)
 var pressed_at := 0
+var pressed_point := Vector2.ZERO
 var captured_id := -1
 var started := false
 var draw_cursor := true
 var drawn_view: Array = []
 var message := ""
 var show_status_until := 0
+var notice := ""
+var notice_until := 0
 var last_status := ""
 
 
@@ -79,9 +82,17 @@ func _process(_delta: float) -> void:
 		last_status = latest
 		show_status_until = maxi(show_status_until, Time.get_ticks_msec() + 8000)
 	var current := latest if Time.get_ticks_msec() < show_status_until else ""
+	if Time.get_ticks_msec() < notice_until:
+		current = notice
 	if current != message:
 		message = current
 		queue_redraw()
+
+
+## Explain a click that had no effect. News about the app cannot replace it while it shows.
+func show_notice(text: String) -> void:
+	notice = tr(text)
+	notice_until = Time.get_ticks_msec() + 8000
 
 
 func _notification(what: int) -> void:
@@ -185,6 +196,8 @@ func click(button: int, pressed: bool) -> void:
 		if button == MOUSE_BUTTON_LEFT:
 			looking = false
 		if dragging == button:
+			if arranging and chrome_drag.is_empty() and cursor.distance_to(pressed_point) < 5.0 and adapter.is_live_panel(captured_id):
+				show_notice("Layout mode is on, so clicks do not reach the app. Choose App in the toolbar to use it.")
 			if not arranging and chrome_drag.is_empty() and last_hit.z >= 0:
 				adapter.finish_output_gesture(start_hit, last_hit, button, Time.get_ticks_msec() - pressed_at)
 			dragging = 0
@@ -247,6 +260,7 @@ func click(button: int, pressed: bool) -> void:
 	last_hit = start_hit
 	captured_id = int(last_hit.z)
 	pressed_at = Time.get_ticks_msec()
+	pressed_point = cursor
 	if not arranging:
 		adapter.output_pointer(last_hit, button, true)
 
@@ -449,11 +463,9 @@ func fire_action(index: int) -> void:
 				{"id": "reset", "label": tr("Reset layout")},
 			]
 			if selected >= 0:
-				entries.push_front({"id": "follow", "label":
-					tr("Stop following my head") if adapter.workspace.followed() == selected else tr("Follow my head")})
+				entries.push_front({"id": "follow", "label": _follow_label(selected)})
 			if adapter.can_turn_window(id):
-				entries.push_front({"id": "turn", "label":
-					tr("Turn to landscape") if adapter.workspace.is_portrait(selected) else tr("Turn to portrait")})
+				entries.push_front({"id": "turn", "label": _turn_label(selected)})
 			if adapter.can_switch_window(id):
 				entries.push_front({"id": "switch_window", "label": tr("Choose another window")})
 			if vr_controls:
@@ -575,10 +587,13 @@ func _draw() -> void:
 			draw_string(font, row.position + Vector2(10, 23), label,
 				HORIZONTAL_ALIGNMENT_LEFT, row.size.x - 20, 16, TEXT)
 	if not show_apps and not message.is_empty():
-		var banner := Rect2(left, size.y - 83, width, 30)
+		var height := font.get_multiline_string_size(message, HORIZONTAL_ALIGNMENT_LEFT, width - 16, 14).y + 10
+		var banner := Rect2(left, size.y - 53 - height, width, height)
 		draw_rect(banner, INK)
-		draw_string(font, banner.position + Vector2(8, 20), message,
-			HORIZONTAL_ALIGNMENT_LEFT, width - 16, 14, TEXT)
+		draw_multiline_string(font, banner.position + Vector2(8, 5 + font.get_ascent(14)), message,
+			HORIZONTAL_ALIGNMENT_LEFT, width - 16, 14, -1, TEXT)
+	if started and not show_apps and dragging == 0:
+		_draw_hint(font)
 	if started and draw_cursor:
 		draw_circle(cursor, 6.0, INK, true, -1, true)
 		draw_circle(cursor, 4.0, MINT, true, -1, true)
@@ -699,6 +714,45 @@ func _draw_titles(font: Font) -> void:
 		draw_string(font, close.position + Vector2(6, 17), "×", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, TEXT)
 		draw_rect(resize, INK)
 		draw_line(resize.end - Vector2(13, 3), resize.end - Vector2(3, 13), MINT, 2)
+
+
+## The name of the title bar button under the pointer.
+func hint() -> String:
+	for bar in title_bars:
+		var index: int = bar["index"]
+		if (bar["close"] as Rect2).has_point(cursor):
+			return tr(adapter.close_label(adapter.panel_ids[index]))
+		if (bar["maximize"] as Rect2).has_point(cursor):
+			return tr("Maximize or restore")
+		if (bar["follow"] as Rect2).has_point(cursor):
+			return _follow_label(index)
+		if (bar["turn"] as Rect2).has_point(cursor):
+			return _turn_label(index)
+		if (bar["resize"] as Rect2).has_point(cursor):
+			return tr("Drag to resize")
+		if (bar["title"] as Rect2).has_point(cursor):
+			return ""
+	return ""
+
+
+func _follow_label(index: int) -> String:
+	return tr("Stop following my head") if adapter.workspace.followed() == index else tr("Follow my head")
+
+
+func _turn_label(index: int) -> String:
+	return tr("Turn to landscape") if adapter.workspace.is_portrait(index) else tr("Turn to portrait")
+
+
+func _draw_hint(font: Font) -> void:
+	var text := hint()
+	if text.is_empty():
+		return
+	var box := Rect2(Vector2.ZERO, Vector2(font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x + 16, 26))
+	box.position = Vector2(clampf(cursor.x - box.size.x / 2, 0, maxf(0, size.x - box.size.x)), cursor.y - 44)
+	if box.position.y < 0:
+		box.position.y = cursor.y + 22
+	draw_rect(box, INK.lightened(0.25))
+	draw_string(font, box.position + Vector2(8, 18), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, TEXT)
 
 
 func _covered(point: Vector2, index: int, depths: Array) -> bool:

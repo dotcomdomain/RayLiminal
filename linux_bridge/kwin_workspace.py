@@ -197,8 +197,8 @@ class Workspace:
         """Report the logical size and scale of an output now and after every change."""
         return self.start(WATCH_SIZE, {"output": output}, resized, "rayliminal-" + uuid.uuid4().hex)
 
-    def reset_output(self, output):
-        """Undo the rotation and scale that Plasma remembered for our own virtual monitor."""
+    def reset_output(self, output, rotation="none"):
+        """Replace the rotation and scale that Plasma remembered for our own virtual monitor."""
         if not output.startswith(VIRTUAL_PREFIX):
             return
         try:
@@ -207,11 +207,11 @@ class Workspace:
             found = re.findall(rf"^Output: \d+ {re.escape(output)} ([^\s.]+)$",
                                re.sub(r"\x1b\[[\d;]*m", "", listing), re.MULTILINE)
             if len(found) == 1:
-                subprocess.run(["kscreen-doctor", f"output.{found[0]}.rotation.none",
+                subprocess.run(["kscreen-doctor", f"output.{found[0]}.rotation.{rotation}",
                                 f"output.{found[0]}.scale.1"],
                                capture_output=True, timeout=5)
         except (OSError, subprocess.SubprocessError):
-            pass  # The picture keeps its shape and gets borders.
+            pass  # The window then takes the shape of the turned monitor.
 
     def snapshot(self):
         return self.run(SNAPSHOT)
