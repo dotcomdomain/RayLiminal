@@ -3,6 +3,8 @@
 from collections import Counter
 import json
 from pathlib import Path
+import re
+import subprocess
 import tempfile
 import time
 import uuid
@@ -44,6 +46,16 @@ if (output && window) {
     send(false);
 }
 """
+WATCH_SIZE = """
+const output = workspace.screens.find(candidate => candidate.name === target.output);
+if (output) {
+    const report = () => send({width: output.geometry.width, height: output.geometry.height,
+                               scale: output.devicePixelRatio});
+    output.geometryChanged.connect(report);
+    output.scaleChanged.connect(report);
+    report();
+}
+"""
 
 
 class Workspace:
@@ -57,15 +69,14 @@ class Workspace:
         return self.bus.call_sync(service, path, interface, method, parameters, reply_type,
                                   self.gio.DBusCallFlags.NONE, 3000, None)
 
-    def run(self, script, target=None, on_event=None):
+    def start(self, script, target, receive, name):
+        """Run a KWin script that passes its results to receive. Return the function that ends it."""
         variant = self.glib.Variant
         try:
             owner, = self.call("/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner",
                                variant("(s)", (SERVICE,)), "(s)", service="org.freedesktop.DBus").unpack()
         except self.glib.Error as error:
             raise RuntimeError("RayLiminal could not connect to the Plasma window manager.") from error
-        received = []
-        loop = self.glib.MainLoop()
 
         def report(_bus, sender, _path, _interface, _method, parameters, invocation):
             if sender != owner:
@@ -73,31 +84,36 @@ class Workspace:
                 return
             response, = parameters.unpack()
             invocation.return_value(None)
-            if on_event is None:
-                received.append(response)
-                loop.quit()
-            else:
-                on_event(json.loads(response))
+            receive(json.loads(response))
 
         schema = self.gio.DBusNodeInfo.new_for_xml(
             f'<node><interface name="{CALLBACK}"><method name="Report">'
             '<arg type="s" direction="in"/></method></interface></node>'
         )
+        # Scripts can run side by side, so each one reports to its own path.
+        callback_path = f"{CALLBACK_PATH}/{uuid.uuid4().hex}"
         registration = self.bus.register_object(
-            CALLBACK_PATH, schema.interfaces[0], report, None, None,
+            callback_path, schema.interfaces[0], report, None, None,
         )
-        name = "rayliminal-" + uuid.uuid4().hex if on_event is None else "rayliminal-pointer-release"
         path = None
         loaded = False
-        timeout = None
+
+        def stop():
+            if loaded:
+                try:
+                    self.call("/Scripting", SCRIPTING, "unloadScript", variant("(s)", (name,)), "(b)")
+                except self.glib.Error:
+                    pass
+            self.bus.unregister_object(registration)
+            if path is not None:
+                path.unlink(missing_ok=True)
+
         try:
-            if on_event is not None:
-                self.call("/Scripting", SCRIPTING, "unloadScript", variant("(s)", (name,)), "(b)")
             with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", suffix=".js",
                                              dir=self.directory, delete=False) as file:
                 path = Path(file.name)
                 destination = json.dumps(self.bus.get_unique_name())
-                file.write(f'const send = value => callDBus({destination}, "{CALLBACK_PATH}", '
+                file.write(f'const send = value => callDBus({destination}, "{callback_path}", '
                            f'"{CALLBACK}", "Report", JSON.stringify(value));\n')
                 file.write("const target = " + json.dumps(target) + ";\n")
                 file.write(script)
@@ -107,11 +123,32 @@ class Workspace:
                 raise RuntimeError("KWin could not load RayLiminal's window-placement script.")
             loaded = True
             self.call(f"/Scripting/Script{script_id}", "org.kde.kwin.Script", "run")
+        except BaseException:
+            stop()
+            raise
+        return stop
 
-            def expire():
+    def run(self, script, target=None, on_event=None):
+        received = []
+        loop = self.glib.MainLoop()
+
+        def receive(response):
+            if on_event is None:
+                received.append(response)
                 loop.quit()
-                return self.glib.SOURCE_CONTINUE
+            else:
+                on_event(response)
 
+        def expire():
+            loop.quit()
+            return self.glib.SOURCE_CONTINUE
+
+        name = "rayliminal-" + uuid.uuid4().hex if on_event is None else "rayliminal-pointer-release"
+        if on_event is not None:
+            self.call("/Scripting", SCRIPTING, "unloadScript", self.glib.Variant("(s)", (name,)), "(b)")
+        stop = self.start(script, target, receive, name)
+        timeout = None
+        try:
             if on_event is None:
                 timeout = self.glib.timeout_add_seconds(3, expire)
             self.portal.waiter = loop
@@ -120,19 +157,32 @@ class Workspace:
                 return None
             if not received:
                 raise RuntimeError("KWin did not finish the window-placement request.")
-            return json.loads(received[0])
+            return received[0]
         finally:
             self.portal.waiter = None
             if timeout is not None:
                 self.glib.source_remove(timeout)
-            if loaded:
-                try:
-                    self.call("/Scripting", SCRIPTING, "unloadScript", variant("(s)", (name,)), "(b)")
-                except self.glib.Error:
-                    pass
-            self.bus.unregister_object(registration)
-            if path is not None:
-                path.unlink(missing_ok=True)
+            stop()
+
+    def watch_size(self, output, resized):
+        """Report the logical size and scale of an output now and after every change."""
+        return self.start(WATCH_SIZE, {"output": output}, resized, "rayliminal-" + uuid.uuid4().hex)
+
+    def reset_output(self, output):
+        """Undo the rotation and scale that Plasma remembered for our own virtual monitor."""
+        if not output.startswith(VIRTUAL_PREFIX):
+            return
+        try:
+            listing = subprocess.run(["kscreen-doctor", "-o"], capture_output=True, text=True, timeout=5).stdout
+            # The name can contain dots, which kscreen-doctor uses as separators. The UUID has none.
+            found = re.findall(rf"^Output: \d+ {re.escape(output)} ([^\s.]+)$",
+                               re.sub(r"\x1b\[[\d;]*m", "", listing), re.MULTILINE)
+            if len(found) == 1:
+                subprocess.run(["kscreen-doctor", f"output.{found[0]}.rotation.none",
+                                f"output.{found[0]}.scale.1"],
+                               capture_output=True, timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            pass  # The picture keeps its shape and gets borders.
 
     def snapshot(self):
         return self.run(SNAPSHOT)

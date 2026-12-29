@@ -39,6 +39,7 @@ var frames_dir := ""
 var pid := -1
 var request_id := 0
 var frame_ids: Dictionary[int, int] = {}
+var source_sizes: Dictionary[int, Dictionary] = {}
 var active: Array = []
 var desktop_windows: Array = []
 var desktop_monitors: Array = []
@@ -524,6 +525,7 @@ func _process(_delta: float) -> void:
 			if index not in next:
 				restore_texture(index)
 				frame_ids.erase(index)
+				source_sizes.erase(index)
 		active = next
 		var message := tr(str(state.get("message_template", state.get("message", ""))))
 		var args: Array = state.get("message_args", [])
@@ -540,10 +542,32 @@ func _process(_delta: float) -> void:
 		var serial := file.get_32()
 		if serial != frame_ids.get(index, 0):
 			frame_ids[index] = serial
+			_read_source_size(index, resolution)
 			upload_frame(index, file.get_buffer(pixel_bytes), resolution)
 	if pid > 0 and not OS.is_process_running(pid):
 		_clear_backend()
 		status.text = "The Linux display worker stopped. Open an app to restart it."
+
+
+func _read_source_size(index: int, resolution: Vector2i) -> void:
+	var path := instance_dir.path_join("panel-%d/sizes.json" % index)
+	if not FileAccess.file_exists(path):
+		return
+	var content := FileAccess.get_file_as_string(path)
+	var sizes: Variant = JSON.parse_string(content) if not content.is_empty() else null
+	if sizes is Dictionary and sizes != source_sizes.get(index, {}):
+		source_sizes[index] = sizes
+		# The log is what a report about a wrong picture needs.
+		print("Panel %d: panel size %s, received %s, virtual monitor %s" % [index + 1, resolution, sizes["stream"], sizes["monitor"]])
+
+
+## The part of the panel that shows the monitor. The rest is border.
+static func picture_share(resolution: Vector2i, sizes: Dictionary) -> Vector2:
+	var monitor: Variant = sizes.get("monitor")
+	if not monitor is Array or monitor.size() != 2 or float(monitor[0]) <= 0.0 or float(monitor[1]) <= 0.0:
+		return Vector2.ONE
+	var ratio := (float(monitor[0]) / float(monitor[1])) / (float(resolution.x) / resolution.y)
+	return Vector2(minf(1.0, ratio), minf(1.0, 1.0 / ratio))
 
 
 func _panel_size(index: int) -> Vector2i:
@@ -560,6 +584,7 @@ func _clear_backend() -> void:
 		restore_texture(index)
 	active.clear()
 	frame_ids.clear()
+	source_sizes.clear()
 	panel_sizes.clear()
 	desktop_windows.clear()
 	desktop_monitors.clear()
@@ -646,9 +671,10 @@ func _update_spatial_pointer() -> void:
 			if not panel.visible:
 				continue
 			var corners: Array = []
-			for direction in [Vector2(-1, 1), Vector2(1, 1), Vector2(1, -1), Vector2(-1, -1)]:
-				var world := panel.to_global(Vector3(direction.x * Workspace.PANEL_WIDTH / 2,
-					direction.y * Workspace.PANEL_HEIGHT / 2, 0))
+			var share := picture_share(_panel_size(id), source_sizes.get(id, {}))
+			for direction: Vector2 in [Vector2(-1, 1), Vector2(1, 1), Vector2(1, -1), Vector2(-1, -1)]:
+				var world := panel.to_global(Vector3(direction.x * share.x * Workspace.PANEL_WIDTH / 2,
+					direction.y * share.y * Workspace.PANEL_HEIGHT / 2, 0))
 				if camera.is_position_behind(world):
 					break
 				var projected := camera.unproject_position(world) / host.size

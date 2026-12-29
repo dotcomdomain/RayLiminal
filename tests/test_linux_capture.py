@@ -197,8 +197,12 @@ class CaptureTests(unittest.TestCase):
                 portal.cancelled = self.pulls == 3
                 return types.SimpleNamespace(get_buffer=lambda: buffer)
 
+        size_values = {"width": 1080, "height": 1920}
+        caps = types.SimpleNamespace(get_structure=lambda index: types.SimpleNamespace(get_value=size_values.get))
+        source = types.SimpleNamespace(
+            get_static_pad=lambda name: types.SimpleNamespace(get_current_caps=lambda: caps))
         pipeline = types.SimpleNamespace(
-            set_state=lambda state: 1, get_by_name=lambda name: Sink(),
+            set_state=lambda state: 1, get_by_name=lambda name: source if name == "source" else Sink(),
             get_bus=lambda: types.SimpleNamespace(pop_filtered=lambda events: None))
         gst = types.SimpleNamespace(
             parse_launch=lambda text: pipeline, MSECOND=1, State=types.SimpleNamespace(PLAYING=1, NULL=0),
@@ -207,6 +211,92 @@ class CaptureTests(unittest.TestCase):
             target = Path(folder) / "panel-0.rgba"
             desktop_window.capture(portal, gst, Path(folder), *size, fps=60, frame_path=target)
             self.assertEqual(target.read_bytes(), desktop_window.FRAME_HEADER.pack(3) + pixels)
+            self.assertEqual(json.loads((Path(folder) / "sizes.json").read_text()),
+                             {"stream": [1080, 1920], "monitor": None})
+
+
+class MonitorShapeTests(unittest.TestCase):
+    def monitor(self, chosen, width, height, scale=1.0, upright_works=True):
+        workspace = types.SimpleNamespace(turned=[])
+
+        def watch_size(_output, resized):
+            workspace.resized = resized
+            resized({"width": width, "height": height, "scale": scale})
+            return lambda: None
+
+        def reset_output(output):
+            workspace.turned.append(output)
+            if upright_works:
+                workspace.resized({"width": 1920, "height": 1080, "scale": 1.0})
+
+        workspace.watch_size, workspace.reset_output = watch_size, reset_output
+        portal = types.SimpleNamespace(cancelled=False, closed=False, stream_size=None, glib=types.SimpleNamespace(
+            MainContext=types.SimpleNamespace(default=lambda: types.SimpleNamespace(iteration=lambda block: False))))
+        monitor = desktop_window.VirtualMonitor(portal, workspace, "Virtual-virtual-xdp-kde-", chosen)
+        with patch.object(desktop_window.time, "monotonic", side_effect=range(100)):
+            monitor.prepare()
+        return monitor, workspace, portal
+
+    def test_a_normal_monitor_gets_the_chosen_size(self):
+        for chosen in ((960, 540), (1280, 720), (1920, 1080), (2560, 1440)):
+            monitor, workspace, _ = self.monitor(chosen, 1920, 1080)
+            self.assertEqual(monitor.requested, chosen)
+            self.assertEqual(workspace.turned, [])
+
+    def test_a_sideways_monitor_is_turned_upright(self):
+        monitor, workspace, portal = self.monitor((1920, 1080), 1080, 1920)
+        self.assertEqual(workspace.turned, ["Virtual-virtual-xdp-kde-"])
+        self.assertEqual(monitor.requested, (1920, 1080))
+        self.assertEqual(portal.stream_size, (1920, 1080))
+
+    def test_a_remembered_scale_is_reset(self):
+        _, workspace, portal = self.monitor((1920, 1080), 1280, 720, 1.5)
+        self.assertEqual(len(workspace.turned), 1)
+        self.assertEqual(portal.stream_size, (1920, 1080))
+
+    def test_a_monitor_that_stays_sideways_keeps_its_shape(self):
+        monitor, _, _ = self.monitor((1920, 1080), 1080, 1920, upright_works=False)
+        self.assertEqual(monitor.requested, (1080, 1920))
+        # 1129 x 1.7 is one pixel short. Asking for 1919 would resize the monitor again.
+        monitor, _, _ = self.monitor((1920, 1080), 635, 1129, 1.7, upright_works=False)
+        self.assertEqual(monitor.requested, (1080, 1920))
+
+    def test_a_change_while_running_changes_the_stream(self):
+        monitor, workspace, portal = self.monitor((1920, 1080), 1920, 1080)
+        asked = []
+        monitor.source = asked.append
+        workspace.resized({"width": 720, "height": 1280, "scale": 1.5})
+        workspace.resized({"width": 1280, "height": 720, "scale": 1.5})
+        self.assertEqual(asked, [(1080, 1920), (1920, 1080)])
+        self.assertEqual(portal.stream_size, (1280, 720))
+
+    def test_only_our_own_monitor_is_turned(self):
+        listing = ("\x1b[01;32mOutput: \x1b[0;0m1 DP-1 aaaa-1\n\tRotation: 2\n"
+                   "\x1b[01;32mOutput: \x1b[0;0m2 Virtual-virtual-xdp-kde-org.app.x bbbb-2\n"
+                   "\x1b[01;32mOutput: \x1b[0;0m3 Virtual-virtual-xdp-kde-org.app.x-1 cccc-3\n")
+        workspace = kwin_workspace.Workspace.__new__(kwin_workspace.Workspace)
+        with patch.object(kwin_workspace.subprocess, "run",
+                          return_value=types.SimpleNamespace(stdout=listing)) as run:
+            workspace.reset_output("DP-1")
+            run.assert_not_called()
+            workspace.reset_output("Virtual-virtual-xdp-kde-org.app.x")
+            self.assertEqual([call.args[0] for call in run.call_args_list],
+                             [["kscreen-doctor", "-o"], ["kscreen-doctor", "output.bbbb-2.rotation.none", "output.bbbb-2.scale.1"]])
+        with patch.object(kwin_workspace.subprocess, "run", side_effect=FileNotFoundError):
+            workspace.reset_output("Virtual-virtual-xdp-kde-org.app.x")
+
+    def test_pointer_skips_the_borders(self):
+        portal = FakePortal(None)
+        portal.session, portal.stream_size = "/session", (1080, 1920)
+        sent = []
+        portal.call = lambda _interface, method, parameters, *_: sent.append((method, parameters))
+        press = {"action": "portal_pointer", "button": 1, "pressed": True}
+        with patch.object(FakeGLib, "Variant", lambda signature, value: value):
+            portal.forward_input(5, (1920, 1080), {**press, "xy": [0.1, 0.5]})
+            self.assertEqual(sent, [])
+            portal.forward_input(5, (1920, 1080), {**press, "xy": [0.5, 0.25]})
+        self.assertEqual(sent[0][1][-2:], (540.0, 480.0))
+        self.assertEqual(desktop_window.picture_share((1920, 1080), (1080, 1920)), (0.31640625, 1.0))
 
 
 class FakeWorkspace(kwin_workspace.Workspace):
