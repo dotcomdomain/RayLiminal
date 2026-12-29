@@ -46,6 +46,7 @@ public final class DisplayBridge {
     private final ConcurrentHashMap<Integer, Slot> slots = new ConcurrentHashMap<>();
     private final ExecutorService calls = Executors.newSingleThreadExecutor();
     private final Set<Integer> pending = ConcurrentHashMap.newKeySet();
+    private final java.util.Map<Integer, Runnable> waiting = new java.util.LinkedHashMap<>();
     private final Set<Integer> failed = ConcurrentHashMap.newKeySet();
     private final Set<Integer> stopAfterLaunch = ConcurrentHashMap.newKeySet();
     private final Shizuku.UserServiceArgs serviceArgs;
@@ -66,6 +67,9 @@ public final class DisplayBridge {
             if (closed || !binding) return;
             helper = IPanelService.Stub.asInterface(binder);
             report("Shizuku connected. Open an app in the selected panel.");
+            java.util.List<Runnable> launches = new java.util.ArrayList<>(waiting.values());
+            waiting.clear();
+            launches.forEach(Runnable::run);
         }
 
         @Override public void onServiceDisconnected(ComponentName name) {
@@ -313,6 +317,8 @@ public final class DisplayBridge {
         ui.post(() -> {
             IPanelService host = helper;
             if (host == null) {
+                // Open the app once Shizuku answers instead of forgetting the request.
+                waiting.put(index, () -> launchApp(index, packageName, width, height, fps));
                 connectOnUi();
                 return;
             }
@@ -431,6 +437,7 @@ public final class DisplayBridge {
 
     public void stopPanel(int index) {
         ui.post(() -> {
+            waiting.remove(index);
             if (pending.contains(index)) {
                 stopAfterLaunch.add(index);
                 return;
@@ -445,6 +452,7 @@ public final class DisplayBridge {
         ui.post(() -> {
             if (closed) return;
             closed = true;
+            waiting.clear();
             stopOutputOnUi();
             slots.forEach(this::releasePanel);
             slots.clear();
