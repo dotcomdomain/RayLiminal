@@ -123,6 +123,14 @@ func pending_window_choice() -> Dictionary:
 	return {}
 
 
+func can_switch_window(_id: int) -> bool:
+	return false
+
+
+func switch_window(_id: int, _app: String) -> void:
+	pass
+
+
 func choose_app_window(_id: int, _token: String, _window: String) -> void:
 	pass
 

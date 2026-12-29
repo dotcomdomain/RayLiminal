@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import struct
 import sys
@@ -25,6 +26,11 @@ POINTER_DEVICE = 2
 KEYBOARD_DEVICE = 1
 CURSOR_EMBEDDED = 2
 FRAME_HEADER = struct.Struct("<I")
+PERSIST_UNTIL_REVOKED = 2
+RESTORE_SECONDS = 3
+PERMISSION_NOTICE = ("KDE asks once if RayLiminal may control the pointer and keyboard. The question opens on "
+                     "your desktop. Allow it and leave the checkbox selected.")
+PERMISSION_EXPIRED = "The saved KDE permission is no longer valid. Answer the KDE question on your desktop."
 
 
 def load_runtime():
@@ -37,7 +43,7 @@ def load_runtime():
         raise RuntimeError("Desktop window capture requires PyGObject and GStreamer. "
                            "Open Displays and install Linux support.") from error
     Gst.init(None)
-    missing = [name for name in ("pipewiresrc", "videorate", "videoconvert", "videoscale", "appsink")
+    missing = [name for name in ("pipewiresrc", "videoconvert", "videoscale", "appsink")
                if Gst.ElementFactory.find(name) is None]
     if missing:
         raise RuntimeError("Missing GStreamer plugins: " + ", ".join(missing)
@@ -45,14 +51,61 @@ def load_runtime():
     return Gio, GLib, Gst
 
 
+def permission_owner(cgroup):
+    """Name the app the portal grants a permission to: the systemd unit without its random part."""
+    unit = cgroup.strip().splitlines()[-1].rsplit("/", 1)[-1] if cgroup.strip() else ""
+    match = (re.match(r"app-(.+)-[^-]+\.scope$", unit)
+             or re.match(r"app-([^@]+)(?:@.*)?\.service$", unit))
+    return match[1] if match else ""
+
+
+class SavedPermission:
+    """Keep the portal's single-use restore token between sessions."""
+
+    def __init__(self, path):
+        self.path = path
+        try:
+            self.owner = permission_owner(Path("/proc/self/cgroup").read_text())
+        except OSError:
+            self.owner = ""
+
+    def tokens(self):
+        try:
+            tokens = json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            return {}
+        return tokens if isinstance(tokens, dict) else {}
+
+    def token(self):
+        token = self.tokens().get(self.owner)
+        return token if isinstance(token, str) else ""
+
+    def save(self, token):
+        tokens = self.tokens()
+        tokens.pop(self.owner, None)
+        if token:
+            tokens[self.owner] = token
+        pending = self.path.with_suffix(".tmp")
+        try:
+            with open(pending, "w", opener=lambda path, flags: os.open(path, flags, 0o600)) as file:
+                json.dump(tokens, file)
+            pending.replace(self.path)
+        except OSError as error:
+            # The app still opens. KDE asks again next time.
+            print(f"Could not save the KDE permission: {error}", file=sys.stderr)
+
+
 class ScreenCast:
-    def __init__(self, gio, glib, interactive=False, monitor=False):
+    def __init__(self, gio, glib, interactive=False, monitor=False, permission=None):
         self.gio, self.glib = gio, glib
         self.bus = gio.bus_get_sync(gio.BusType.SESSION, None)
         self.session = None
         self.stream_size = None
         self.devices = 0
         self.interactive = interactive
+        self.permission = permission
+        self.confirm = lambda _notice: True
+        self.report = lambda _message: None
         self.source = VIRTUAL_SOURCE if interactive else MONITOR_SOURCE if monitor else WINDOW_SOURCE
         self.closed_subscription = None
         self.closed = False
@@ -72,7 +125,7 @@ class ScreenCast:
         return self.bus.call_sync(BUS_NAME, path, interface, method, parameters,
                                   value_type, self.gio.DBusCallFlags.NONE, 5000, None)
 
-    def request(self, interface, method, signature, arguments, options):
+    def request(self, interface, method, signature, arguments, options, slow_message=None):
         if self.cancelled:
             raise RuntimeError("Desktop window selection cancelled.")
         variant = self.glib.Variant
@@ -96,7 +149,12 @@ class ScreenCast:
             BUS_NAME, REQUEST, "Response", None, None,
             self.gio.DBusSignalFlags.NONE, on_response,
         )
+        def on_slow():
+            self.report(slow_message)
+            return self.glib.SOURCE_CONTINUE
+
         timeout = self.glib.timeout_add_seconds(120, on_timeout)
+        slow = self.glib.timeout_add_seconds(RESTORE_SECONDS, on_slow) if slow_message else None
         try:
             path, = self.call(interface, method, variant(signature, (*arguments, options)), "(o)").unpack()
             loop.run()
@@ -109,14 +167,28 @@ class ScreenCast:
                 raise RuntimeError(f"Desktop window selection {reason}.")
             code, results = response
             if code == 1:
-                raise RuntimeError("Desktop window selection cancelled.")
+                raise RuntimeError("KDE permission was not granted. Open the app again to retry."
+                                   if self.interactive else "Desktop window selection cancelled.")
             if code != 0:
                 raise RuntimeError("The desktop portal could not share the window.")
             return results
         finally:
             self.waiter = None
             self.glib.source_remove(timeout)
+            if slow is not None:
+                self.glib.source_remove(slow)
             self.bus.signal_unsubscribe(subscription)
+
+    def can_persist(self):
+        # RemoteDesktop accepts persist_mode and restore_token from version 2.
+        if not self.interactive or self.permission is None:
+            return False
+        try:
+            version, = self.call("org.freedesktop.DBus.Properties", "Get",
+                                 self.glib.Variant("(ss)", (REMOTE_DESKTOP, "version")), "(v)").unpack()
+        except self.glib.Error:
+            return False
+        return version >= 2
 
     def open(self):
         variant = self.glib.Variant
@@ -136,6 +208,10 @@ class ScreenCast:
         if not properties.get("AvailableSourceTypes", 0) & source:
             raise RuntimeError("The desktop portal does not offer the requested source. On Kubuntu, use Plasma (Wayland).")
         interface = REMOTE_DESKTOP if self.interactive else SCREENCAST
+        persist = self.can_persist()
+        token = self.permission.token() if persist else ""
+        if persist and not token and not self.confirm(PERMISSION_NOTICE):
+            raise RuntimeError("Opening the app was cancelled.")
         result = self.request(interface, "CreateSession", "(a{sv})", (),
                               {"session_handle_token": variant("s", "s" + uuid.uuid4().hex)})
         self.session = result["session_handle"]
@@ -144,13 +220,22 @@ class ScreenCast:
             self.gio.DBusSignalFlags.NONE, self.on_closed,
         )
         if self.interactive:
-            self.request(REMOTE_DESKTOP, "SelectDevices", "(oa{sv})", (self.session,),
-                         {"types": variant("u", POINTER_DEVICE | KEYBOARD_DEVICE)})
+            access = {"types": variant("u", POINTER_DEVICE | KEYBOARD_DEVICE)}
+            if persist:
+                access["persist_mode"] = variant("u", PERSIST_UNTIL_REVOKED)
+            if token:
+                access["restore_token"] = variant("s", token)
+                # The portal invalidates a token as soon as it is used. Start returns the next one.
+                self.permission.save("")
+            self.request(REMOTE_DESKTOP, "SelectDevices", "(oa{sv})", (self.session,), access)
         selection = {"types": variant("u", source), "multiple": variant("b", False)}
         if not self.interactive and properties.get("AvailableCursorModes", 0) & CURSOR_EMBEDDED:
             selection["cursor_mode"] = variant("u", CURSOR_EMBEDDED)
         self.request(SCREENCAST, "SelectSources", "(oa{sv})", (self.session,), selection)
-        result = self.request(interface, "Start", "(osa{sv})", (self.session, ""), {})
+        result = self.request(interface, "Start", "(osa{sv})", (self.session, ""), {},
+                              PERMISSION_EXPIRED if token else None)
+        if persist:
+            self.permission.save(result.get("restore_token", ""))
         streams = result.get("streams", [])
         default_source = None if self.interactive else source
         if len(streams) != 1 or streams[0][1].get("source_type", default_source) != source:
@@ -208,27 +293,38 @@ class ScreenCast:
                 pass
 
 
-def frame_pipeline(gst, source, width, height, fps=30):
+def frame_pipeline(gst, source, width, height):
     pipeline = gst.parse_launch(
-        f"{source} ! videorate drop-only=true max-rate={fps} ! videoconvert ! videoscale add-borders=true ! "
+        f"{source} ! videoconvert ! videoscale add-borders=true ! "
         f"video/x-raw,format=RGBA,width={width},height={height},pixel-aspect-ratio=1/1 ! "
         "appsink name=frames max-buffers=1 drop=true sync=false"
     )
     return pipeline, pipeline.get_by_name("frames")
 
 
-def capture(portal, gst, directory, width, height, app_path=None, fps=30):
+def write_status(directory, message):
+    path = directory / "app-status.json"
+    pending = path.with_suffix(".tmp")
+    pending.write_text(json.dumps(message))
+    pending.replace(path)
+
+
+def capture(portal, gst, directory, width, height, app_path=None, fps=60, frame_path=None):
+    from panel_host import FramePacer
+
     workspace = None
     if app_path:
         from kwin_workspace import Workspace
 
         workspace = Workspace(portal, directory)
+        portal.report = lambda message: write_status(directory, message)
+        portal.confirm = workspace.confirm
         previous_outputs = workspace.snapshot()["outputs"]
     node, fd = portal.open()
     pipeline = None
     try:
         pipeline, sink = frame_pipeline(
-            gst, f"pipewiresrc fd={fd} path={node} ! video/x-raw", width, height, fps,
+            gst, f"pipewiresrc fd={fd} path={node} ! video/x-raw", width, height,
         )
         if pipeline.set_state(gst.State.PLAYING) == gst.StateChangeReturn.FAILURE:
             raise RuntimeError("Could not start the PipeWire window stream.")
@@ -237,10 +333,10 @@ def capture(portal, gst, directory, width, height, app_path=None, fps=30):
         context = portal.glib.MainContext.default()
         sequence = 0
         first_frame_deadline = time.monotonic() + 15
-        frame_path = directory / "frame.rgba"
-        pending = directory / "frame.tmp"
+        frame_path = frame_path or directory / "frame.rgba"
+        pending = frame_path.with_suffix(".tmp")
+        pacer = FramePacer(fps)
         app_request = directory / "app.json"
-        app_status = directory / "app-status.json"
         if workspace:
             output = workspace.new_output(previous_outputs)
             (directory / "monitor-name").write_text(output)
@@ -258,16 +354,14 @@ def capture(portal, gst, directory, width, height, app_path=None, fps=30):
             if workspace and app_request.exists():
                 request = app_request.with_suffix(".processing")
                 app_request.replace(request)
-                requested_path = json.loads(request.read_text())
+                requested = json.loads(request.read_text())
                 request.unlink()
                 try:
-                    place_app(workspace, requested_path, output)
+                    place_app(workspace, requested["path"], output, requested["choose"])
                     message = "App ready. Its window is on the desktop monitor."
                 except (RuntimeError, portal.glib.Error) as error:
                     message = str(error)
-                pending_status = app_status.with_suffix(".tmp")
-                pending_status.write_text(json.dumps(message))
-                pending_status.replace(app_status)
+                write_status(directory, message)
             if workspace:
                 for path in sorted(directory.glob("*.input")):
                     try:
@@ -276,11 +370,17 @@ def capture(portal, gst, directory, width, height, app_path=None, fps=30):
                         print(f"Desktop input failed: {error}", file=sys.stderr)
                     finally:
                         path.unlink(missing_ok=True)
+            # The sink always holds the newest frame, so pacing here never loses the last one.
+            wait = pacer.wait(time.monotonic())
+            if wait > 0:
+                time.sleep(min(wait, 0.01))
+                continue
             sample = sink.emit("try-pull-sample", 50 * gst.MSECOND)
             if not sample:
                 if sequence == 0 and time.monotonic() >= first_frame_deadline:
                     raise RuntimeError("The desktop portal approved sharing, but no window frames arrived.")
                 continue
+            pacer.accept(time.monotonic())
             buffer = sample.get_buffer()
             if buffer.get_size() != width * height * 4:
                 raise RuntimeError("Unexpected PipeWire window frame size.")
@@ -295,7 +395,7 @@ def capture(portal, gst, directory, width, height, app_path=None, fps=30):
         os.close(fd)
 
 
-def place_app(workspace, desktop_file, output):
+def place_app(workspace, desktop_file, output, choose=False):
     try:
         from gi.repository import GioUnix
         app_info = GioUnix.DesktopAppInfo
@@ -304,7 +404,7 @@ def place_app(workspace, desktop_file, output):
     application = app_info.new_from_filename(desktop_file)
     if application is None:
         raise RuntimeError("The selected app is no longer installed.")
-    workspace.place(application, output)
+    workspace.place(application, output, choose)
 
 
 def register_release_shortcut(portal, directory):
@@ -335,7 +435,9 @@ def main():
     parser.add_argument("--check-json", action="store_true")
     parser.add_argument("--interactive", action="store_true")
     parser.add_argument("--monitor", action="store_true")
-    parser.add_argument("--fps", type=int, choices=(20, 30, 60), default=30)
+    parser.add_argument("--fps", type=int, choices=(20, 30, 60), default=60)
+    parser.add_argument("--frame", type=Path)
+    parser.add_argument("--permission", type=Path)
     parser.add_argument("--release-shortcut", type=Path)
     parser.add_argument("--app", metavar="DESKTOP_FILE")
     parser.add_argument("directory", nargs="?", type=Path)
@@ -353,8 +455,9 @@ def main():
         elif not args.check:
             if args.directory is None or not args.width or not args.height:
                 parser.error("directory, width and height are required")
-            portal = ScreenCast(gio, glib, args.interactive, args.monitor)
-            capture(portal, gst, args.directory, args.width, args.height, args.app, args.fps)
+            portal = ScreenCast(gio, glib, args.interactive, args.monitor,
+                                SavedPermission(args.permission) if args.permission else None)
+            capture(portal, gst, args.directory, args.width, args.height, args.app, args.fps, args.frame)
     except Exception as error:
         if args.check_json:
             print(json.dumps([str(error)]))

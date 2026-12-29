@@ -272,6 +272,9 @@ func _workspace_action(action: String, index: int) -> void:
 		"edit": save_timer.start()
 		"recenter": _recenter()
 		"image": _open_image()
+		"switch_window":
+			if index >= 0 and index < panel_ids.size():
+				displays.switch_window(panel_ids[index], str(window_sources[index].get("app", "")))
 		"maximize": _toggle_zoom(index)
 		"profiles": _open_profiles()
 		"reset": _reset_layout()

@@ -24,7 +24,7 @@ godot --path .
 
 在 RayLiminal 中打开「显示器」。如果看到「安装 Linux 支持」，请点击并确认系统安装提示。然后选择眼镜或外接显示器，点击「显示 3D 场景」。
 
-请在眼镜工具栏中选择「打开应用」。在 Plasma Wayland 上，RayLiminal 会在当前桌面会话内创建并管理虚拟显示器。如果应用已经打开，请按标题选择窗口，或选择「打开新窗口」。Firefox 会保留当前标签页和登录状态。启用 KDE 的 **RayLiminal Spatial Pointer** 桌面特效后，可在面板和工具栏之间自由移动鼠标。点击面板以聚焦应用，然后正常输入、滚动和拖动。关闭面板会移除虚拟显示器，应用仍然运行。创建显示器时，KDE 可能会请求鼠标操作权限。
+请在眼镜工具栏中选择「打开应用」。在 Plasma Wayland 上，RayLiminal 会在当前桌面会话内创建并管理虚拟显示器。如果应用已经打开，最近使用的窗口会移入面板。如需选择其他窗口或打开新窗口，请在眼镜中使用「窗口工具 → 选择其他窗口」。Firefox 会保留当前标签页和登录状态。启用 KDE 的 **RayLiminal Spatial Pointer** 桌面特效后，可在面板和工具栏之间自由移动鼠标。点击面板以聚焦应用，然后正常输入、滚动和拖动。关闭面板会移除虚拟显示器，应用仍然运行。KDE 只会请求一次鼠标和键盘操作权限。桌面上出现询问之前，眼镜工具栏会先提示。请选择允许，并保持选项为选中状态。之后重启 RayLiminal 也会沿用该权限。KDE 按启动方式分别保存权限，因此从应用菜单改为终端启动时会再询问一次。
 
 其他受支持的 Linux 会话会在独立的 X11 显示器上启动应用。如果系统支持窗口共享，**Attach desktop window** 可镜像现有桌面窗口，输入仍由桌面处理。
 
@@ -47,7 +47,7 @@ USB 适配器负责访问设备并开启或关闭 IMU 数据流。`tracking/rayn
 
 协议参考资料包括采用 MIT 许可证的 [RayNeo USB SDK](https://github.com/wheaney/RayNeo-Air-3S-Pro-OpenVR)、[DroidDeck 的 Android USB 实现说明](https://github.com/Droid-Deck/DroidDeck/blob/main/docs/third-party/rayneo/README.md)和 [XR Linux Driver 的机型与坐标轴映射](https://github.com/wheaney/XRLinuxDriver/blob/main/src/devices/rayneo.c)。原生适配器和共用滤波器均在 RayLiminal 中实现。
 
-应用会在自己的窗口中打开，无需先添加空白面板。可通过窗口标题栏移动、最大化、还原或关闭窗口，并拖动右下角调整大小。新窗口默认以 1920 × 1080、30 FPS 捕获，可在主界面设置。窗口工具可保存及载入命名工作区。Linux 还可使用系统对话框分享整个显示器。
+应用会在自己的窗口中打开，无需先添加空白面板。可通过窗口标题栏移动、最大化、还原或关闭窗口，并拖动右下角调整大小。新窗口默认以 1920 × 1080、60 FPS 捕获，可在主界面设置，也可选择 20 或 30 FPS。窗口工具可保存及载入命名工作区。Linux 还可使用系统对话框分享整个显示器。
 
 ## 原生 VR 模式
 

@@ -41,6 +41,22 @@ OPENBOX_CONFIG = """<openbox_config xmlns="http://openbox.org/3.4/rc">
 """
 
 
+class FramePacer:
+    """Let frames through at a steady rate, also when the source runs at that same rate."""
+
+    def __init__(self, fps):
+        self.interval = 1 / fps
+        self.due = 0.0
+
+    def wait(self, now):
+        # A frame can arrive slightly before its slot. Rejecting it would halve the rate.
+        return self.due - self.interval / 4 - now
+
+    def accept(self, now):
+        # Count from the slot, not from the frame, so small delays do not add up.
+        self.due = (self.due if now - self.due < self.interval else now) + self.interval
+
+
 def missing_dependencies():
     if sys.version_info < (3, 8):
         return ["Python 3.8+"]
@@ -225,10 +241,10 @@ def recent_log(path):
 
 
 class Panel:
-    def __init__(self, x11, directory, args, desktop_profile=False, size=DEFAULT_SIZE, fps=30):
+    def __init__(self, x11, directory, args, desktop_profile=False, size=DEFAULT_SIZE, fps=60, frame_path=None):
         self.size = size
-        self.fps = fps
-        self.last_frame = 0.0
+        self.pacer = FramePacer(fps)
+        self.frame_path = frame_path or directory / "frame.rgba"
         self.x11 = x11
         self.directory = directory
         self.server = self.app = self.wm = self.connection = None
@@ -338,9 +354,9 @@ class Panel:
 
     def frame(self):
         now = time.monotonic()
-        if now - self.last_frame < 1 / self.fps:
+        if self.pacer.wait(now) > 0:
             return
-        self.last_frame = now
+        self.pacer.accept(now)
         width, height = self.size
         image = self.x11.image(self.connection, self.root, 0, 0, width, height, C.c_ulong(-1).value, 2)
         if not image:
@@ -361,7 +377,7 @@ class Panel:
         rgba[0::4], rgba[2::4] = raw[2::4], raw[0::4]
         rgba[3::4] = b"\xff" * (width * height)
         self.sequence += 1
-        atomic_write(self.directory / "frame.rgba", FRAME_HEADER.pack(self.sequence) + rgba)
+        atomic_write(self.frame_path, FRAME_HEADER.pack(self.sequence) + rgba)
 
     def mouse(self, start, end, duration):
         x11, connection = self.x11, self.connection
@@ -465,17 +481,22 @@ class Panel:
 
 
 class DesktopCapture:
-    def __init__(self, directory, desktop_file="", size=DEFAULT_SIZE, fps=30, monitor=False):
+    def __init__(self, directory, desktop_file="", size=DEFAULT_SIZE, fps=60, monitor=False,
+                 frame_path=None):
         self.size = size
         self.directory = directory
+        self.frame_path = frame_path or directory / "frame.rgba"
         self.managed = bool(desktop_file)
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         helper = Path(__file__).with_name("desktop_window.py")
-        command = [sys.executable, str(helper), str(directory), str(size[0]), str(size[1]), "--fps", str(fps)]
+        command = [sys.executable, str(helper), str(directory), str(size[0]), str(size[1]), "--fps", str(fps),
+                   "--frame", str(self.frame_path)]
         if monitor:
             command.append("--monitor")
         if self.managed:
-            command.extend(("--interactive", "--app", desktop_file))
+            # Next to the instance directories, so the permission outlives this run.
+            permission = directory.parent.parent / "kde-permission.json"
+            command.extend(("--interactive", "--app", desktop_file, "--permission", str(permission)))
         with (directory / "capture.log").open("wb") as log:
             self.process = subprocess.Popen(
                 command,
@@ -493,6 +514,19 @@ class DesktopCapture:
                 self.process.wait()
 
 
+def frame_directory(instance):
+    """Frames are rewritten up to 60 times a second. Keep them in memory instead of on the disk."""
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if runtime:
+        directory = Path(runtime) / ("rayliminal-" + instance.name)
+        try:
+            directory.mkdir(mode=0o700, exist_ok=True)
+            return directory
+        except OSError:
+            pass
+    return instance
+
+
 def display_status(template, *args):
     return {"message": template % args if args else template,
             "message_template": template, "message_args": args}
@@ -500,6 +534,7 @@ def display_status(template, *args):
 
 def main(instance, parent):
     instance.chmod(0o700)
+    frames = frame_directory(instance)
     x11 = None
     slots = {}
     last_status = display_status("Linux display backend ready.")
@@ -513,6 +548,7 @@ def main(instance, parent):
         quitting = True
 
     signal.signal(signal.SIGTERM, stop)
+    tick = time.monotonic()
     try:
         while not quitting and os.getppid() == parent:
             if release_request.exists():
@@ -521,7 +557,7 @@ def main(instance, parent):
                     if isinstance(slot, DesktopCapture) and slot.managed:
                         slot.close()
                         del slots[index]
-                        (slot.directory / "frame.rgba").unlink(missing_ok=True)
+                        slot.frame_path.unlink(missing_ok=True)
                 last_status = display_status("Pointer released. Desktop apps are still open.")
             for path in sorted(instance.glob("*.request")):
                 try:
@@ -531,9 +567,10 @@ def main(instance, parent):
                         continue
                     if action in {"launch", "open_on_desktop"}:
                         size = tuple(request.get("size", DEFAULT_SIZE))
-                        fps = request.get("fps", 30)
+                        fps = request.get("fps", 60)
                         if size not in CAPTURE_SIZES or fps not in CAPTURE_RATES:
                             raise ValueError("Unsupported panel capture settings.")
+                        frame_path = frames / f"panel-{index}.rgba"
                     if action == "launch":
                         if index in slots:
                             raise ValueError("Stop the current panel before launching another app in it.")
@@ -542,7 +579,8 @@ def main(instance, parent):
                             shutil.rmtree(directory)
                         if request["app_id"] in (DESKTOP_WINDOW_ID, DESKTOP_MONITOR_ID):
                             monitor = request["app_id"] == DESKTOP_MONITOR_ID
-                            slots[index] = DesktopCapture(directory, size=size, fps=fps, monitor=monitor)
+                            slots[index] = DesktopCapture(directory, size=size, fps=fps, monitor=monitor,
+                                                         frame_path=frame_path)
                             last_status = display_status("Choose a source in the system sharing dialog.")
                             continue
                         if not shutil.which("Xvfb"):
@@ -559,7 +597,8 @@ def main(instance, parent):
                             continue
                         if x11 is None:
                             x11 = X11()
-                        slots[index] = Panel(x11, directory, args, desktop_profile=app.desktop_profile, size=size, fps=fps)
+                        slots[index] = Panel(x11, directory, args, desktop_profile=app.desktop_profile, size=size, fps=fps,
+                                             frame_path=frame_path)
                         last_status = display_status("Panel %d running on %s.", index + 1, slots[index].display)
                     elif action == "open_on_desktop":
                         app = desktop_apps().get(request["app_id"])
@@ -568,7 +607,8 @@ def main(instance, parent):
                             continue
                         slot = slots.get(index)
                         if isinstance(slot, DesktopCapture) and slot.managed and slot.ready:
-                            atomic_write(slot.directory / "app.json", json.dumps(app.desktop_file).encode())
+                            atomic_write(slot.directory / "app.json", json.dumps(
+                                {"path": app.desktop_file, "choose": bool(request.get("choose"))}).encode())
                             (slot.directory / "app-status.json").unlink(missing_ok=True)
                             last_status = display_status("Opening %s on the desktop monitor.", app.name)
                             continue
@@ -588,11 +628,12 @@ def main(instance, parent):
                                     [sys.executable, str(helper), "--release-shortcut", str(instance)],
                                     stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                                 )
-                        slots[index] = DesktopCapture(directory, app.desktop_file, size, fps)
-                        last_status = display_status("Opening %s. Approve pointer access if KDE asks.", app.name)
+                        slots[index] = DesktopCapture(directory, app.desktop_file, size, fps, frame_path=frame_path)
+                        last_status = display_status("Opening %s on the desktop monitor.", app.name)
                     elif action == "stop" and index in slots:
-                        slots.pop(index).close()
-                        (instance / f"panel-{index}" / "frame.rgba").unlink(missing_ok=True)
+                        slot = slots.pop(index)
+                        slot.close()
+                        slot.frame_path.unlink(missing_ok=True)
                         last_status = display_status("Panel %d stopped.", index + 1)
                     elif action == "choose_window":
                         slot = slots.get(index)
@@ -623,7 +664,7 @@ def main(instance, parent):
                         if panel.process.poll() is not None:
                             details = recent_log(panel.directory / "capture.log")
                             failure = display_status(details or "Desktop window sharing ended.")
-                        elif not panel.ready and (panel.directory / "frame.rgba").exists():
+                        elif not panel.ready and panel.frame_path.exists():
                             panel.ready = not panel.managed or (panel.directory / "managed-ready").exists()
                             if panel.managed and panel.ready:
                                 last_status = display_status("App ready. Move the mouse onto the panel to use it.")
@@ -642,9 +683,9 @@ def main(instance, parent):
                 if failure is not None:
                     panel.close()
                     del slots[index]
-                    (panel.directory / "frame.rgba").unlink(missing_ok=True)
+                    panel.frame_path.unlink(missing_ok=True)
                     last_status = failure
-            state = json.dumps({**last_status, "panels": sorted(slots),
+            state = json.dumps({**last_status, "panels": sorted(slots), "frames": str(frames),
                                 "sizes": {i: panel.size for i, panel in slots.items()},
                                 "desktop_windows": sorted(i for i, panel in slots.items()
                                                           if isinstance(panel, DesktopCapture) and not panel.managed),
@@ -653,7 +694,9 @@ def main(instance, parent):
             status = instance / "status.json"
             if not status.exists() or status.read_bytes() != state:
                 atomic_write(status, state)
-            time.sleep(1 / FPS)
+            # Subtract the time this round took. A fixed sleep never reaches the full rate.
+            tick = max(tick + 1 / FPS, time.monotonic())
+            time.sleep(max(0.0, tick - time.monotonic()))
     finally:
         for panel in slots.values():
             panel.close()
@@ -665,6 +708,7 @@ def main(instance, parent):
                 release_helper.kill()
                 release_helper.wait()
         shutil.rmtree(instance, ignore_errors=True)
+        shutil.rmtree(frames, ignore_errors=True)
 
 
 def update_app_panel(index, panel):
