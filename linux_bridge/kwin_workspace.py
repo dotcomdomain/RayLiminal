@@ -32,19 +32,45 @@ send({
 });
 """
 MOVE = """
-const outputs = workspace.screens;
-const output = outputs.find(candidate => candidate.name === target.output);
+const output = workspace.screens.find(candidate => candidate.name === target.output);
 const window = workspace.windowList().find(candidate =>
     candidate.normalWindow && String(candidate.internalId) === target.id);
 if (output && window) {
+    const place = window.frameGeometry;
+    const before = {
+        id: target.id, output: window.output ? window.output.name : "",
+        geometry: {x: place.x, y: place.y, width: place.width, height: place.height},
+        fullScreen: Boolean(window.fullScreen), minimized: Boolean(window.minimized), maximized: false
+    };
+    try {
+        const full = workspace.clientArea(KWin.MaximizeArea, window);
+        before.maximized = ["x", "y", "width", "height"].every(key => Math.abs(full[key] - place[key]) < 2);
+    } catch (error) {}
+    if (window.fullScreen) window.fullScreen = false;
+    try { window.tile = null; } catch (error) {}
+    if (window.maximizable) window.setMaximize(false, false);
     workspace.sendClientToScreen(window, output);
     window.minimized = false;
     if (window.maximizable) window.setMaximize(true, true);
+    else if (window.resizeable) window.frameGeometry = output.geometry;
     workspace.activeWindow = window;
-    send(true);
+    send(before);
 } else {
     send(false);
 }
+"""
+GIVE_BACK = """
+const output = workspace.screens.find(candidate => candidate.name === target.output);
+const window = workspace.windowList().find(candidate => String(candidate.internalId) === target.id);
+if (output && window) {
+    if (window.maximizable) window.setMaximize(false, false);
+    workspace.sendClientToScreen(window, output);
+    if (target.maximized) window.setMaximize(true, true);
+    else if (target.fullScreen) window.fullScreen = true;
+    else window.frameGeometry = target.geometry;
+    window.minimized = target.minimized;
+}
+send(true);
 """
 WATCH_SIZE = """
 const output = workspace.screens.find(candidate => candidate.name === target.output);
@@ -57,12 +83,15 @@ if (output) {
 }
 """
 
+SINGLE_WINDOW = "This app can only have one window. Open it again and choose that window."
+
 
 class Workspace:
     def __init__(self, portal, directory):
         self.portal = portal
         self.gio, self.glib, self.bus = portal.gio, portal.glib, portal.bus
         self.directory = directory
+        self.taken = None
 
     def call(self, path, interface, method, parameters=None, result=None, service=SERVICE):
         reply_type = self.glib.VariantType.new(result) if result else None
@@ -200,7 +229,7 @@ class Workspace:
             time.sleep(0.15)
         raise RuntimeError("RayLiminal could not identify the new Plasma virtual monitor.")
 
-    def place(self, application, output, choose=False):
+    def place(self, application, output):
         desktop_id = Path(application.get_filename()).stem
         startup_class = application.get_startup_wm_class()
         binary = Path(application.get_executable()).name
@@ -214,13 +243,14 @@ class Workspace:
         choices = matching_windows(snapshot, desktop_id, class_ids, output)
         new_window = next((action for action in application.list_actions()
                            if action.casefold().replace("-", "") == "newwindow"), None)
-        # matching_windows puts the active window first, then the most recently used one.
-        if choose and choices:
-            window = self.choose_window(choices, allow_new=True)
-        else:
-            window = choices[0] if choices else None
+        # Never take over a window that is already open without asking.
+        single = any(application.get_boolean(key) for key in ("SingleMainWindow", "X-GNOME-SingleWindow"))
+        window = self.choose_window(choices, allow_new=not single) if choices else None
+        chosen = window if window != "new" else None
         requested_new = window == "new" or (not choices and bool(matching_windows(
             snapshot, desktop_id, class_ids, output, include_assigned=True)))
+        if requested_new and single:
+            raise RuntimeError(SINGLE_WINDOW)
         if window is None or requested_new:
             if requested_new and new_window:
                 application.launch_action(new_window, None)
@@ -240,12 +270,25 @@ class Workspace:
                     window = choices[0]
                     break
             if requested_new and window is None:
-                raise RuntimeError("The app reused its existing window. Open a new window in the app first.")
+                raise RuntimeError(SINGLE_WINDOW)
         if window is None:
             raise RuntimeError("RayLiminal could not match the app's window. If it opened on the desktop, it is still running there.")
-        if not self.run(MOVE, {"id": window["id"], "output": output}):
+        if self.taken and self.taken["id"] != window["id"]:
+            self.give_back()
+        before = self.run(MOVE, {"id": window["id"], "output": output})
+        if not before:
             raise RuntimeError("The app window or its virtual monitor closed before it could be moved.")
+        if chosen and before["output"] != output:
+            self.taken = before
 
+    def give_back(self):
+        """Return a window the user chose to the place and size it had."""
+        if self.taken:
+            taken, self.taken = self.taken, None
+            try:
+                self.run(GIVE_BACK, taken)
+            except (RuntimeError, self.glib.Error):
+                pass  # The window stays open. KWin moves it when the virtual monitor closes.
 
     def choose_window(self, windows, allow_new=False):
         labels = [window["title"] or window["appClass"] for window in windows]
@@ -259,7 +302,8 @@ class Workspace:
             entries.append({"id": window["id"], "label": label})
         if allow_new:
             entries.append({"id": "new", "label": "Open new window", "translate": True})
-        answer = self.ask(entries, "Choose a window")
+        answer = self.ask(entries, "This app is already open. Choose a window." if allow_new
+                          else "This app has only one window. Choose it to move it here.")
         if allow_new and answer == "new":
             return "new"
         for window in windows:

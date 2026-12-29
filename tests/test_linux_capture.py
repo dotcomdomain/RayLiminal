@@ -312,8 +312,12 @@ class MonitorShapeTests(unittest.TestCase):
 
 
 class FakeWorkspace(kwin_workspace.Workspace):
-    def __init__(self, windows):
+    def __init__(self, windows, answer=None):
         self.windows = windows
+        self.answer = answer
+        self.taken = None
+        self.returned = []
+        self.glib = FakeGLib
         self.portal = types.SimpleNamespace(cancelled=False, closed=False)
         self.moved = None
         self.asked = False
@@ -322,18 +326,23 @@ class FakeWorkspace(kwin_workspace.Workspace):
         return {"outputs": [], "active": "", "windows": list(self.windows)}
 
     def run(self, _script, target=None, on_event=None):
+        if _script == kwin_workspace.GIVE_BACK:
+            self.returned.append(target["id"])
+            return True
         self.moved = target["id"]
-        return True
+        return {"id": target["id"], "output": "DP-1"}
 
     def ask(self, entries, _heading):
         self.asked = True
-        return entries[-2]["id"]
+        self.offered = [entry["id"] for entry in entries]
+        return self.answer
 
 
 class FakeApplication:
     def __init__(self, workspace):
         self.workspace = workspace
         self.launched = False
+        self.single = False
 
     def get_filename(self):
         return "/usr/share/applications/org.kde.kate.desktop"
@@ -343,6 +352,9 @@ class FakeApplication:
 
     def get_executable(self):
         return "kate"
+
+    def get_boolean(self, _key):
+        return self.single
 
     def list_actions(self):
         return []
@@ -359,15 +371,23 @@ def window(identifier, output="DP-1"):
 
 @patch.object(kwin_workspace.time, "sleep", lambda _seconds: None)
 class PlacementTests(unittest.TestCase):
-    def place(self, windows, choose=False):
-        workspace = FakeWorkspace(windows)
+    def place(self, windows, answer=None, single=False):
+        workspace = FakeWorkspace(windows, answer)
         application = FakeApplication(workspace)
-        workspace.place(application, "Virtual-virtual-xdp-kde--1", choose)
+        application.single = single
+        workspace.place(application, "Virtual-virtual-xdp-kde--1")
         return workspace, application
 
-    def test_open_uses_the_most_recent_window_without_asking(self):
-        workspace, application = self.place([window("older"), window("recent")])
-        self.assertEqual((workspace.moved, workspace.asked, application.launched), ("recent", False, False))
+    def test_an_open_window_is_never_taken_without_asking(self):
+        workspace, application = self.place([window("older"), window("recent")], "older")
+        self.assertEqual(workspace.offered, ["recent", "older", "new"])
+        self.assertEqual((workspace.moved, application.launched), ("older", False))
+        with self.assertRaises(RuntimeError):
+            self.place([window("recent")], None)
+
+    def test_a_new_window_leaves_the_open_one_alone(self):
+        workspace, application = self.place([window("open")], "new")
+        self.assertEqual((workspace.moved, application.launched, workspace.taken), ("new", True, None))
 
     def test_open_starts_an_app_that_is_not_running(self):
         workspace, application = self.place([])
@@ -377,9 +397,32 @@ class PlacementTests(unittest.TestCase):
         workspace, application = self.place([window("taken", "Virtual-virtual-xdp-kde-")])
         self.assertEqual((workspace.moved, application.launched), ("new", True))
 
-    def test_switching_asks_in_the_glasses(self):
-        workspace, _ = self.place([window("older"), window("recent")], choose=True)
-        self.assertEqual((workspace.moved, workspace.asked), ("older", True))
+    def test_an_app_with_one_window_offers_no_new_one(self):
+        workspace, _ = self.place([window("only")], "only", single=True)
+        self.assertEqual(workspace.offered, ["only"])
+        with self.assertRaisesRegex(RuntimeError, "only have one window"):
+            self.place([window("taken", "Virtual-virtual-xdp-kde-")], single=True)
+
+    def test_a_chosen_window_goes_back_once(self):
+        workspace, application = self.place([window("first"), window("second")], "first")
+        workspace.answer = "second"
+        workspace.place(application, "Virtual-virtual-xdp-kde--1")
+        self.assertEqual(workspace.returned, ["first"])
+        workspace.give_back()
+        workspace.give_back()
+        self.assertEqual(workspace.returned, ["first", "second"])
+
+
+class IconTests(unittest.TestCase):
+    def test_finds_pictures_godot_can_load(self):
+        with tempfile.TemporaryDirectory() as folder:
+            icons = Path(folder) / "icons/hicolor/scalable/apps"
+            icons.mkdir(parents=True)
+            (icons / "kate.svg").touch()
+            self.assertEqual(panel_host.find_icon("kate", ["/missing", folder]), str(icons / "kate.svg"))
+            self.assertEqual(panel_host.find_icon(str(icons / "kate.svg"), []), str(icons / "kate.svg"))
+            self.assertEqual(panel_host.find_icon("other", [folder]), "")
+            self.assertEqual(panel_host.find_icon("", [folder]), "")
 
 
 class AskTests(unittest.TestCase):

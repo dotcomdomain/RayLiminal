@@ -154,6 +154,21 @@ class DesktopApp(NamedTuple):
     argv: list
     desktop_profile: bool = False
     desktop_file: str = ""
+    icon: str = ""
+
+
+def find_icon(name, roots):
+    """A picture Godot can load for an app, or an empty string."""
+    if not name or name.startswith("/"):
+        return name if name.lower().endswith((".png", ".svg")) and os.path.isfile(name) else ""
+    for root in roots:
+        folders = [f"icons/hicolor/{size}/apps" for size in ("128x128", "64x64", "48x48", "256x256", "scalable")]
+        for folder in (*folders, "icons/breeze/apps/48", "pixmaps"):
+            for suffix in (".png", ".svg"):
+                path = os.path.join(root, folder, name + suffix)
+                if os.path.isfile(path):
+                    return path
+    return ""
 
 
 def split_desktop_command(args):
@@ -177,6 +192,7 @@ def desktop_apps():
     roots = [data_home, *data_dirs, str(Path.home() / ".local/share/flatpak/exports/share"),
              "/var/lib/flatpak/exports/share", "/var/lib/snapd/desktop"]
     desktop = set(os.environ.get("XDG_CURRENT_DESKTOP", "").split(":")) - {""}
+    icon_roots = [root for root in dict.fromkeys(roots) if root]
     entries, seen = {}, set()
     for root in filter(None, roots):
         directory = Path(root) / "applications"
@@ -211,7 +227,8 @@ def desktop_apps():
                     if expanded:
                         argv.append(expanded)
                 if argv and shutil.which(argv[0]):
-                    entries[app_id] = DesktopApp(name, argv, desktop_file=str(path))
+                    entries[app_id] = DesktopApp(
+                        name, argv, desktop_file=str(path), icon=find_icon(app.get("Icon", ""), icon_roots))
                     _, command = split_desktop_command(argv)
                     if ((Path(command[0]).name in ("firefox", "firefox-esr") or firefox_snap(command))
                             and not uses_explicit_firefox_profile(command)):
@@ -531,7 +548,8 @@ class DesktopCapture:
         if self.process.poll() is None:
             self.process.terminate()
             try:
-                self.process.wait(timeout=1)
+                # Returning a window to its old place takes a moment.
+                self.process.wait(timeout=2)
             except subprocess.TimeoutExpired:
                 self.process.kill()
                 self.process.wait()
@@ -633,7 +651,7 @@ def main(instance, parent):
                         slot = slots.get(index)
                         if isinstance(slot, DesktopCapture) and slot.managed and slot.ready:
                             atomic_write(slot.directory / "app.json", json.dumps(
-                                {"path": app.desktop_file, "choose": bool(request.get("choose"))}).encode())
+                                {"path": app.desktop_file}).encode())
                             (slot.directory / "app-status.json").unlink(missing_ok=True)
                             last_status = display_status("Opening %s on the desktop monitor.", app.name)
                             continue
@@ -777,7 +795,7 @@ if __name__ == "__main__":
     parser.add_argument("parent", type=int, nargs="?")
     args = parser.parse_args()
     if args.apps:
-        apps = [{"id": key, "label": app.name} for key, app in desktop_apps().items()]
+        apps = [{"id": key, "label": app.name, "icon": app.icon} for key, app in desktop_apps().items()]
         print(json.dumps(sorted(apps, key=lambda app: (app["label"].casefold(), app["id"]))))
         sys.exit(0)
     if args.check:

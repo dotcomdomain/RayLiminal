@@ -28,7 +28,7 @@ func run() -> void:
 	displays.workspace = Workspace.new()
 	root.add_child(displays.workspace)
 	root.add_child(displays)
-	displays.setup(SubViewport.new(), Callable(), Callable(), Callable())
+	displays.setup(SubViewport.new(), func() -> int: return -1, Callable(), Callable())
 	main.displays = displays
 	main.driver_pose = Tracking.new()
 	main.driver_toggle = CheckButton.new()

@@ -1,12 +1,17 @@
 extends Control
 ## Input and on-screen controls for a presented workspace.
 
+signal menu_closed
+
 const BUTTONS := ["App", "Layout", "Open app", "Close window", "Recenter", "Next window", "Window tools"]
 const Workspace = preload("res://spatial/spatial_workspace.gd")
 const KEY_ROWS := ["1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"]
 const MINT := Color("#36ecc7")
 const INK := Color("#0d151e")
 const TEXT := Color("#e8edf2")
+const QUIET := Color("#9fb0c0")
+const APP_ROW := 48.0
+const SEARCH_ROW := 52.0
 var adapter: Node
 var camera: Camera3D
 var cursor := Vector2.ZERO
@@ -18,6 +23,12 @@ var entries: Array = []
 var window_choice: Dictionary = {}
 var handled_choice := ""
 var first_app := 0
+var highlighted := 0
+var search := ""
+var apps: Array = []
+var shares: Array = []
+var share_buttons: Array[Rect2] = []
+var icons: Dictionary[String, Texture2D] = {}
 var buttons: Array[Rect2] = []
 var title_bars: Array[Dictionary] = []
 var chrome_drag := ""
@@ -54,12 +65,13 @@ func _process(_delta: float) -> void:
 			if window_choice.is_empty() and not pending.is_empty():
 				cancel_drag()
 			window_choice = pending
-			showing_tools = false
+			close_menu()
 			show_apps = not pending.is_empty()
 			if show_apps:
 				entries = pending["entries"].duplicate()
 				entries.append({"id": "", "label": tr("Cancel")})
 				first_app = 0
+				highlighted = 0
 			queue_redraw()
 	var latest: String = adapter.output_status()
 	if latest != last_status:
@@ -81,7 +93,7 @@ func _follow_view() -> void:
 	# Title bars are drawn where the windows appear, so they move with the head too.
 	if not is_instance_valid(camera):
 		return
-	var view: Array = [camera.global_transform, adapter.panel_ids.duplicate()]
+	var view: Array = [camera.global_transform, adapter.panel_ids.duplicate(), _close_label()]
 	for window: Node3D in adapter.workspace.panels:
 		view.append(window.global_transform if window.visible else null)
 	if view != drawn_view:
@@ -113,7 +125,11 @@ func set_cursor(point: Vector2) -> void:
 			if hit.z >= 0:
 				last_hit = Vector3(clampf(hit.x, 0, 1), clampf(hit.y, 0, 1), captured_id)
 			adapter.output_pointer(last_hit, 0, false)
-	elif not show_apps and not arranging and _button_at() < 0:
+	elif show_apps:
+		for i in range(app_rows.size()):
+			if app_rows[i].has_point(cursor):
+				highlighted = first_app + i
+	elif not arranging and _button_at() < 0:
 		adapter.output_pointer(_device_hit(_hit()), 0, false)
 	queue_redraw()
 
@@ -143,17 +159,14 @@ func handle_event(event: InputEvent) -> bool:
 			toggle_mode()
 		elif not event.echo and event.keycode == KEY_F3:
 			fire_action(4)
-		elif event.keycode == KEY_ESCAPE and show_apps:
-			if window_choice.is_empty():
-				show_apps = false
-				queue_redraw()
-			else:
-				_select_window("")
+		elif show_apps:
+			# Nothing typed into a menu may reach the app behind it.
+			_menu_key(event)
 		elif event.keycode == KEY_ESCAPE and arranging:
 			toggle_mode()
-		elif not arranging and not show_apps and adapter.send_key(event, true):
+		elif not arranging and adapter.send_key(event, true):
 			return true
-		elif not show_apps and not adapter.is_live_panel(adapter.panel_index.call()):
+		elif not adapter.is_live_panel(adapter.panel_index.call()):
 			var direction: Vector2 = {
 				KEY_A: Vector2(4, 0), KEY_D: Vector2(-4, 0),
 				KEY_W: Vector2(0, 4), KEY_S: Vector2(0, -4),
@@ -192,24 +205,12 @@ func click(button: int, pressed: bool) -> void:
 		if button == MOUSE_BUTTON_LEFT:
 			for i in range(app_rows.size()):
 				if app_rows[i].has_point(cursor):
-					var id: String = entries[first_app + i]["id"]
-					if showing_tools and id == "keyboard":
-						keyboard_visible = not keyboard_visible
-						show_apps = false
-						showing_tools = false
-					elif showing_tools:
-						var option: Dictionary = entries[first_app + i]
-						var value: int = adapter.panel_ids.find(adapter.panel_index.call())
-						adapter.workspace_action.emit(id, option.get("value", value))
-						show_apps = false
-						showing_tools = false
-					elif window_choice.is_empty():
-						adapter.open_app_requested.emit(id, str(entries[first_app + i]["label"]))
-						show_status_until = Time.get_ticks_msec() + 12000
-						show_apps = false
-					else:
-						_select_window(id)
-					break
+					activate(first_app + i)
+					return
+			for i in range(share_buttons.size()):
+				if share_buttons[i].has_point(cursor):
+					_open_app(shares[i])
+					return
 		queue_redraw()
 		return
 	if button == MOUSE_BUTTON_LEFT:
@@ -258,11 +259,119 @@ func cancel_drag() -> void:
 	chrome_drag = ""
 
 
+func is_launching() -> bool:
+	return show_apps and not showing_tools and window_choice.is_empty()
+
+
+func close_menu() -> void:
+	if is_launching() and vr_controls:
+		keyboard_visible = false
+	show_apps = false
+	showing_tools = false
+	search = ""
+	menu_closed.emit()
+	queue_redraw()
+
+
+func set_search(text: String) -> void:
+	search = text.left(40)
+	entries = find_apps(apps, search, adapter.recent_apps())
+	first_app = 0
+	highlighted = 0
+	queue_redraw()
+
+
+## Best matches first: the name starts with the text, then a word in it, then any part of it.
+static func find_apps(all: Array, text: String, recent: Array) -> Array:
+	var query := text.strip_edges().to_lower()
+	var found: Array = []
+	for i in range(all.size()):
+		var label := str(all[i]["label"]).to_lower()
+		var id := str(all[i]["id"])
+		var rank := 0
+		if label.begins_with(query):
+			rank = 0
+		elif label.contains(" " + query):
+			rank = 1
+		elif label.contains(query):
+			rank = 2
+		elif id.to_lower().contains(query):
+			rank = 3
+		else:
+			continue
+		var used := recent.find(id)
+		found.append([rank, used if used >= 0 else recent.size(), i])
+	found.sort()
+	return found.map(func(match: Array) -> Dictionary: return all[match[2]])
+
+
+## Open the marked entry. Without a selection that is the first one.
+func activate(index := -1) -> void:
+	if index < 0:
+		index = highlighted
+	if not show_apps or index >= entries.size():
+		return
+	var entry: Dictionary = entries[index]
+	var id: String = entry["id"]
+	if not window_choice.is_empty():
+		_select_window(id)
+	elif not showing_tools:
+		_open_app(entry)
+	else:
+		close_menu()
+		if id == "keyboard":
+			keyboard_visible = not keyboard_visible
+		else:
+			var value: int = adapter.panel_ids.find(adapter.panel_index.call())
+			adapter.workspace_action.emit(id, entry.get("value", value))
+
+
+func _open_app(entry: Dictionary) -> void:
+	close_menu()
+	adapter.open_app_requested.emit(str(entry["id"]), str(entry["label"]))
+	show_status_until = Time.get_ticks_msec() + 12000
+
+
+func _menu_key(event: InputEventKey) -> void:
+	if event.ctrl_pressed or event.alt_pressed or event.meta_pressed:
+		return
+	match event.keycode:
+		KEY_ESCAPE:
+			if window_choice.is_empty():
+				close_menu()
+			elif not event.echo:
+				_select_window("")
+		KEY_ENTER, KEY_KP_ENTER:
+			if not event.echo:
+				activate()
+		KEY_UP: _highlight(highlighted - 1)
+		KEY_DOWN: _highlight(highlighted + 1)
+		KEY_PAGEUP: _highlight(highlighted - _rows())
+		KEY_PAGEDOWN: _highlight(highlighted + _rows())
+		KEY_BACKSPACE:
+			if is_launching():
+				set_search(search.left(maxi(0, search.length() - 1)))
+		_:
+			if is_launching() and event.unicode >= 32 and event.unicode != 127:
+				set_search(search + String.chr(event.unicode))
+
+
+func _highlight(index: int) -> void:
+	highlighted = clampi(index, 0, maxi(0, entries.size() - 1))
+	first_app = clampi(first_app, maxi(0, highlighted - _rows() + 1), highlighted)
+	queue_redraw()
+
+
 func _select_window(id: String) -> void:
 	handled_choice = window_choice["token"]
-	adapter.choose_app_window(int(window_choice["panel"]), handled_choice, id)
+	var panel := int(window_choice["panel"])
+	adapter.choose_app_window(panel, handled_choice, id)
 	window_choice.clear()
 	show_apps = false
+	# Without an answer nothing opens. Do not leave an empty window behind.
+	var index: int = adapter.panel_ids.find(panel)
+	if id.is_empty() and index >= 0 and not adapter.is_live_panel(panel):
+		adapter.workspace_action.emit("delete", index)
 	show_status_until = Time.get_ticks_msec() + 8000
 	queue_redraw()
 
@@ -270,6 +379,7 @@ func _select_window(id: String) -> void:
 func scroll(steps: int, depth := false) -> void:
 	if show_apps:
 		first_app = clampi(first_app - steps, 0, maxi(0, entries.size() - _rows()))
+		highlighted = clampi(highlighted, first_app, first_app + _rows() - 1)
 		queue_redraw()
 		return
 	if arranging:
@@ -291,7 +401,7 @@ func toggle_mode() -> void:
 		return
 	cancel_drag()
 	arranging = not arranging
-	show_apps = false
+	close_menu()
 	queue_redraw()
 
 
@@ -306,11 +416,10 @@ func fire_action(index: int) -> void:
 				toggle_mode()
 		2:
 			cancel_drag()
-			show_apps = not show_apps or showing_tools
-			showing_tools = false
-			if show_apps:
-				entries = adapter.app_entries()
-				first_app = 0
+			var opening := not is_launching()
+			close_menu()
+			if opening:
+				_open_launcher()
 		3:
 			cancel_drag()
 			adapter.workspace_action.emit("delete", selected)
@@ -322,9 +431,12 @@ func fire_action(index: int) -> void:
 				adapter.workspace_action.emit("select", (selected + 1) % adapter.panel_ids.size())
 		6:
 			cancel_drag()
-			show_apps = not show_apps or not showing_tools
-			showing_tools = show_apps
+			var opening := not showing_tools
+			close_menu()
+			show_apps = opening
+			showing_tools = opening
 			first_app = 0
+			highlighted = 0
 			entries = [
 				{"id": "image", "label": tr("Open image")},
 				{"id": "maximize", "label": tr("Maximize or restore")},
@@ -341,6 +453,22 @@ func fire_action(index: int) -> void:
 			if vr_controls:
 				entries.push_front({"id": "keyboard", "label": tr("Keyboard")})
 	queue_redraw()
+
+
+func _open_launcher() -> void:
+	var all: Array = adapter.app_entries()
+	shares = all.filter(func(entry: Dictionary) -> bool: return entry.get("share", false))
+	apps = all.filter(func(entry: Dictionary) -> bool: return not entry.get("share", false))
+	show_apps = true
+	keyboard_visible = keyboard_visible or vr_controls
+	set_search("")
+	# The keys must arrive here and not in the app that was used last.
+	if OS.get_name() != "Android" and not get_window().has_focus():
+		get_window().grab_focus()
+
+
+func _close_label() -> String:
+	return adapter.close_label(adapter.panel_index.call())
 
 
 func _adjust_panel(index: int, delta: Vector2) -> void:
@@ -379,12 +507,24 @@ func _button_at() -> int:
 
 
 func _rows() -> int:
-	return clampi(int((size.y - 92) / 36), 1, 7)
+	if is_launching():
+		var other := SEARCH_ROW + (0.0 if shares.is_empty() else APP_ROW) + 20
+		return clampi(int((_menu_bottom() - other) / APP_ROW), 1, 7)
+	return clampi(int((_menu_bottom() - 32) / 36), 1, 7)
+
+
+func _menu_bottom() -> float:
+	return size.y - 60 if not keyboard_visible else size.y - 69 - _key_size() * 5
+
+
+func _key_size() -> float:
+	return minf(size.x / 12.0, 48.0)
 
 
 func _draw() -> void:
 	buttons.clear()
 	app_rows.clear()
+	share_buttons.clear()
 	title_bars.clear()
 	keyboard_keys.clear()
 	if size.x < 1 or size.y < 1:
@@ -403,14 +543,16 @@ func _draw() -> void:
 		var chosen := i == (1 if arranging else 0) or (show_apps and i == (6 if showing_tools else 2))
 		var hover := rect.has_point(cursor) and started
 		draw_rect(rect, MINT if chosen else (INK.lightened(0.25) if hover else INK))
-		var label: String = tr(BUTTONS[i])
+		var label: String = tr(_close_label() if i == 3 else BUTTONS[i])
 		draw_string(font, rect.position + Vector2(0, 24), label, HORIZONTAL_ALIGNMENT_CENTER,
 			cell, clampi(int(cell / 6.0), 10, 16), INK if chosen else TEXT)
-	if show_apps:
+	if is_launching():
+		_draw_launcher(font)
+	elif show_apps:
 		var count := mini(_rows(), entries.size() - first_app)
 		var app_width := minf(size.x - 20, 460)
 		var menu_left := (size.x - app_width) / 2.0
-		var menu_top := size.y - 60 - maxi(1, count) * 36
+		var menu_top := _menu_bottom() - maxi(1, count) * 36
 		if not window_choice.is_empty():
 			var text := tr(str(window_choice.get("heading", "Choose a window")))
 			var height := font.get_multiline_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, app_width - 20, 16).y + 12
@@ -418,13 +560,10 @@ func _draw() -> void:
 			draw_rect(heading, INK)
 			draw_multiline_string(font, heading.position + Vector2(10, 6 + font.get_ascent(16)), text,
 				HORIZONTAL_ALIGNMENT_LEFT, app_width - 20, 16, -1, TEXT)
-		if count == 0:
-			draw_rect(Rect2(menu_left, menu_top, app_width, 36), INK)
-			draw_string(font, Vector2(menu_left + 10, menu_top + 23), tr("No launchable apps found"))
 		for i in range(count):
 			var row := Rect2(menu_left, menu_top + i * 36, app_width, 36)
 			app_rows.append(row)
-			draw_rect(row, INK.lightened(0.25) if row.has_point(cursor) else INK)
+			draw_rect(row, INK.lightened(0.25) if first_app + i == highlighted else INK)
 			var entry: Dictionary = entries[first_app + i]
 			var label: String = tr(entry["label"]) if entry.get("translate", false) else entry["label"]
 			draw_string(font, row.position + Vector2(10, 23), label,
@@ -437,6 +576,65 @@ func _draw() -> void:
 	if started and draw_cursor:
 		draw_circle(cursor, 6.0, INK, true, -1, true)
 		draw_circle(cursor, 4.0, MINT, true, -1, true)
+
+
+func _draw_launcher(font: Font) -> void:
+	var count := mini(_rows(), entries.size() - first_app)
+	var width := minf(size.x - 20, 640)
+	var left := (size.x - width) / 2.0
+	var bottom := _menu_bottom()
+	if not shares.is_empty():
+		bottom -= APP_ROW
+		var cell := (width - 8 * (shares.size() - 1)) / shares.size()
+		for i in range(shares.size()):
+			var button := Rect2(left + i * (cell + 8), bottom + 8, cell, APP_ROW - 8)
+			share_buttons.append(button)
+			draw_rect(button, INK.lightened(0.25) if button.has_point(cursor) else INK)
+			draw_string(font, button.position + Vector2(8, 26), shares[i]["label"],
+				HORIZONTAL_ALIGNMENT_CENTER, cell - 16, 16, QUIET)
+	var top := bottom - maxi(1, count) * APP_ROW
+	var field := Rect2(left, top - SEARCH_ROW, width, SEARCH_ROW)
+	draw_rect(field, INK)
+	draw_line(field.position + Vector2(0, SEARCH_ROW - 1), field.end - Vector2(0, 1), MINT, 2)
+	draw_string(font, field.position + Vector2(16, 34), search if not search.is_empty() else tr("Type to search apps"),
+		HORIZONTAL_ALIGNMENT_LEFT, width - 32, 22, TEXT if not search.is_empty() else QUIET)
+	var caret := field.position.x + 12
+	if not search.is_empty():
+		caret += 6 + minf(font.get_string_size(search, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x, width - 32)
+	draw_line(Vector2(caret, field.position.y + 13), Vector2(caret, field.position.y + 39), MINT, 2)
+	if count == 0:
+		draw_rect(Rect2(left, top, width, APP_ROW), INK)
+		draw_string(font, Vector2(left + 16, top + 31), tr("No launchable apps found") if apps.is_empty() else tr("No app matches"),
+			HORIZONTAL_ALIGNMENT_LEFT, width - 32, 20, QUIET)
+	for i in range(count):
+		var row := Rect2(left, top + i * APP_ROW, width, APP_ROW)
+		app_rows.append(row)
+		draw_rect(row, INK.lightened(0.25) if first_app + i == highlighted else INK)
+		var entry: Dictionary = entries[first_app + i]
+		var tile := Rect2(row.position + Vector2(14, 8), Vector2(32, 32))
+		var icon := _app_icon(str(entry.get("icon", "")))
+		if icon != null:
+			draw_texture_rect(icon, tile, false)
+		else:
+			draw_rect(tile, INK.lightened(0.15))
+			draw_string(font, tile.position + Vector2(0, 23), str(entry["label"]).left(1).to_upper(),
+				HORIZONTAL_ALIGNMENT_CENTER, 32, 18, MINT)
+		draw_string(font, row.position + Vector2(60, 31), entry["label"],
+			HORIZONTAL_ALIGNMENT_LEFT, width - 76, 20, TEXT)
+
+
+func _app_icon(path: String) -> Texture2D:
+	if path.is_empty():
+		return null
+	if not icons.has(path):
+		# Only visible rows get here, so at most a few pictures load at once.
+		var picture := Image.load_from_file(path)
+		if picture != null and not picture.is_empty():
+			picture.resize(64, 64, Image.INTERPOLATE_LANCZOS)
+			icons[path] = ImageTexture.create_from_image(picture)
+		else:
+			icons[path] = null
+	return icons[path]
 
 
 func show_routed_cursor(point: Vector2) -> void:
@@ -496,7 +694,7 @@ func _covered(point: Vector2, index: int, depths: Array) -> bool:
 
 
 func _draw_keyboard(font: Font) -> void:
-	var unit := minf(size.x / 12.0, 48.0)
+	var unit := _key_size()
 	var y := size.y - 61 - unit * 5.0
 	for row: String in KEY_ROWS:
 		var x := (size.x - row.length() * unit) / 2.0
@@ -524,4 +722,7 @@ func _type_key(label: String) -> void:
 		event.unicode = label.to_lower().unicode_at(0)
 	elif label == "Space":
 		event.unicode = 32
-	adapter.send_key(event, true)
+	if show_apps:
+		_menu_key(event)
+	else:
+		adapter.send_key(event, true)

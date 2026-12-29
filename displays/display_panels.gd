@@ -91,6 +91,28 @@ func app_entries() -> Array:
 	return []
 
 
+## The apps opened last, newest first.
+func recent_apps() -> Array:
+	var history := ConfigFile.new()
+	history.load("user://recent-apps.cfg")
+	var recent: Variant = history.get_value("apps", "recent", [])
+	return recent if recent is Array else []
+
+
+func remember_app(app: String) -> void:
+	var recent := recent_apps()
+	recent.erase(app)
+	recent.push_front(app)
+	var history := ConfigFile.new()
+	history.set_value("apps", "recent", recent.slice(0, 8))
+	history.save("user://recent-apps.cfg")
+
+
+## What the toolbar button for closing this window really does.
+func close_label(_id: int) -> String:
+	return "Close window"
+
+
 func launch_app_panel(_id: int, _app: String) -> void:
 	pass
 
