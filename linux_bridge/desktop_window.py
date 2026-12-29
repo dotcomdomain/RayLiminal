@@ -33,6 +33,8 @@ RECONNECT_SECONDS = 0.5
 PORTAL_SIZE = (1920, 1080)
 PERMISSION_NOTICE = ("KDE asks once if RayLiminal may control the pointer and keyboard. The question opens on "
                      "your desktop. Allow it and leave the checkbox selected.")
+EXTRA_NOTICE = ("KDE asks once for each extra screen, because it treats them as separate apps. The question opens on "
+                "your desktop. Allow it and leave the checkbox selected.")
 PERMISSION_EXPIRED = "The saved KDE permission is no longer valid. Answer the KDE question on your desktop."
 
 
@@ -107,6 +109,7 @@ class ScreenCast:
         self.devices = 0
         self.interactive = interactive
         self.permission = permission
+        self.notice = PERMISSION_NOTICE
         self.confirm = lambda _notice: True
         self.report = lambda _message: None
         self.source = VIRTUAL_SOURCE if interactive else MONITOR_SOURCE if monitor else WINDOW_SOURCE
@@ -213,7 +216,7 @@ class ScreenCast:
         interface = REMOTE_DESKTOP if self.interactive else SCREENCAST
         persist = self.can_persist()
         token = self.permission.token() if persist else ""
-        if persist and not token and not self.confirm(PERMISSION_NOTICE):
+        if persist and not token and not self.confirm(self.notice):
             raise RuntimeError("Adding the screen was cancelled.")
         result = self.request(interface, "CreateSession", "(a{sv})", (),
                               {"session_handle_token": variant("s", "s" + uuid.uuid4().hex)})
@@ -725,6 +728,7 @@ def main():
     parser.add_argument("--fps", type=int, choices=(20, 30, 60, 120), default=60)
     parser.add_argument("--frame", type=Path)
     parser.add_argument("--permission", type=Path)
+    parser.add_argument("--extra", action="store_true")
     parser.add_argument("--release-shortcut", type=Path)
     parser.add_argument("--parent", type=int, default=0)
     parser.add_argument("directory", nargs="?", type=Path)
@@ -744,6 +748,8 @@ def main():
                 parser.error("directory, width and height are required")
             portal = ScreenCast(gio, glib, args.interactive, args.monitor,
                                 SavedPermission(args.permission) if args.permission else None)
+            if args.extra:
+                portal.notice = EXTRA_NOTICE
             capture(portal, gst, args.directory, args.width, args.height, args.interactive, args.fps, args.frame,
                     args.parent)
     except Exception as error:

@@ -538,21 +538,63 @@ class Panel:
             shutil.rmtree(self.snap_workspace, ignore_errors=True)
 
 
+def shares_screen_names(version):
+    """Before Plasma 6.7, KDE gives all virtual monitors of one app the same name. If in doubt, assume so."""
+    found = re.search(r"^kwin (\d+)\.(\d+)", version, re.MULTILINE)
+    return not found or (int(found[1]), int(found[2])) < (6, 7)
+
+
+def kwin_version():
+    try:
+        return subprocess.run(["kwin_wayland", "--version"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def as_own_app(command, number):
+    """Run an extra screen under its own app name, so that KDE gives its monitor a name of its own.
+
+    The portal takes the name from the systemd unit, but only if there is a desktop file for it. The name
+    belongs to the number of the screen, so KDE asks for its permission only once.
+    """
+    if not shutil.which("systemd-run"):
+        return command
+    app = f"RayLiminal{number}"
+    entry = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "applications" / f"{app}.desktop"
+    text = f"[Desktop Entry]\nType=Application\nName=RayLiminal (screen {number})\nExec=true\nNoDisplay=true\n"
+    if not entry.exists() or entry.read_text() != text:
+        entry.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(entry, text.encode())
+    return ["systemd-run", "--user", "--scope", "--quiet", "--collect",
+            f"--unit=app-{app}-{secrets.token_hex(4)}", *command]
+
+
+def free_number(slots):
+    """The lowest number that no open screen has. The first screen keeps RayLiminal's own name."""
+    used = {slot.number for slot in slots if isinstance(slot, DesktopCapture) and slot.managed}
+    return next(number for number in range(1, len(used) + 2) if number not in used)
+
+
 class DesktopCapture:
-    def __init__(self, directory, size=DEFAULT_SIZE, fps=60, monitor=False, managed=False, frame_path=None):
+    def __init__(self, directory, size=DEFAULT_SIZE, fps=60, monitor=False, managed=False, frame_path=None, number=1):
         self.directory = directory
         self.frame_path = frame_path or directory / "frame.rgba"
         self.managed = managed
+        self.number = number
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         helper = Path(__file__).with_name("desktop_window.py")
-        command = [sys.executable, str(helper), str(directory), str(size[0]), str(size[1]), "--fps", str(fps),
-                   "--frame", str(self.frame_path)]
+        # Its error output is shown to the user, so keep warnings for developers out of it.
+        command = [sys.executable, "-W", "ignore", str(helper), str(directory), str(size[0]), str(size[1]),
+                   "--fps", str(fps), "--frame", str(self.frame_path)]
         if monitor:
             command.append("--monitor")
         if self.managed:
             # Next to the instance directories, so the permission outlives this run.
             permission = directory.parent.parent / "kde-permission.json"
             command.extend(("--interactive", "--permission", str(permission), "--parent", str(os.getppid())))
+        if number > 1:
+            command = as_own_app([*command, "--extra"], number)
         with (directory / "capture.log").open("wb") as log:
             self.process = subprocess.Popen(
                 command,
@@ -598,6 +640,7 @@ def main(instance, parent):
     last_status = display_status("Linux display backend ready.")
     quitting = False
     release_helper = None
+    shared_names = None
     release_request = instance / "release-request"
     release_ready = instance / "release-ready"
     pointer_move = instance / "pointer-move.json"
@@ -671,7 +714,13 @@ def main(instance, parent):
                                    for other in slots.values()):
                                 raise ValueError("Wait until the last screen is ready.")
                             start_shortcuts()
-                            slots[index] = DesktopCapture(directory, size, fps, managed=True, frame_path=frame_path)
+                            number = free_number(slots.values())
+                            if number > 1:
+                                if shared_names is None:
+                                    shared_names = shares_screen_names(kwin_version())
+                                number = number if shared_names else 1
+                            slots[index] = DesktopCapture(directory, size, fps, managed=True, frame_path=frame_path,
+                                                         number=number)
                             last_status = display_status("Adding a screen.")
                             continue
                         if not shutil.which("Xvfb"):

@@ -163,6 +163,16 @@ class PermissionTests(unittest.TestCase):
             portal.open()
         self.assertEqual(portal.dialogs, 0)
 
+    def test_each_extra_screen_has_its_own_permission(self):
+        first, second = self.saved(), self.saved()
+        first.owner, second.owner = "RayLiminal", "RayLiminal2"
+        first.save("one")
+        portal = FakePortal(second)
+        portal.notice = desktop_window.EXTRA_NOTICE
+        portal.open()
+        self.assertEqual((portal.dialogs, portal.notices), (1, [desktop_window.EXTRA_NOTICE]))
+        self.assertEqual((first.token(), second.token()), ("one", "next"))
+
     def test_old_portal_gets_no_persistence_options(self):
         portal = FakePortal(self.saved(), version=1)
         portal.open()
@@ -489,6 +499,35 @@ class OutputTests(unittest.TestCase):
         workspace.outputs = lambda: answers.pop(0)
         with patch.object(kwin_workspace.time, "sleep", lambda _seconds: None):
             self.assertEqual(workspace.new_output(old), "Virtual-virtual-xdp-kde--1")
+
+
+class ScreenNameTests(unittest.TestCase):
+    def test_knows_which_plasma_needs_extra_names(self):
+        for version, needed in (("kwin 6.6.6\n", True), ("kwin 6.6.90\n", True), ("kwin 6.7.0\n", False),
+                                ("kwin 7.0.1\n", False), ("", True)):
+            self.assertEqual(panel_host.shares_screen_names(version), needed)
+
+    def test_a_removed_screen_frees_its_number(self):
+        def screen(number, managed=True):
+            slot = panel_host.DesktopCapture.__new__(panel_host.DesktopCapture)
+            slot.number, slot.managed = number, managed
+            return slot
+
+        self.assertEqual(panel_host.free_number([]), 1)
+        self.assertEqual(panel_host.free_number([screen(1, managed=False), object()]), 1)
+        self.assertEqual(panel_host.free_number([screen(1), screen(2)]), 3)
+        self.assertEqual(panel_host.free_number([screen(3), screen(2)]), 1)
+
+    def test_an_extra_screen_runs_as_its_own_app(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"XDG_DATA_HOME": folder}), \
+                patch.object(panel_host.shutil, "which", lambda _name: "/usr/bin/systemd-run"):
+            command = panel_host.as_own_app(["python3", "helper"], 2)
+            entry = Path(folder) / "applications/RayLiminal2.desktop"
+            self.assertIn("NoDisplay=true", entry.read_text())
+            unit = next(part for part in command if part.startswith("--unit=")).split("=")[1]
+            self.assertEqual(desktop_window.permission_owner(f"0::/user.slice/{unit}.scope"), "RayLiminal2")
+            self.assertEqual(command[-2:], ["python3", "helper"])
+            self.assertNotIn(unit, panel_host.as_own_app(["python3"], 2)[-2])
 
 
 class IconTests(unittest.TestCase):

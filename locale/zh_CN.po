@@ -690,6 +690,9 @@ msgstr "新窗口的捕获帧率"
 msgid "KDE asks once if RayLiminal may control the pointer and keyboard. The question opens on your desktop. Allow it and leave the checkbox selected."
 msgstr "KDE 会请求一次鼠标和键盘操作权限，询问将在桌面上打开。请选择允许，并保持选项为选中状态。"
 
+msgid "KDE asks once for each extra screen, because it treats them as separate apps. The question opens on your desktop. Allow it and leave the checkbox selected."
+msgstr "KDE 会将每个新增的屏幕视为单独的应用，因此各请求一次权限，询问将在桌面上打开。请选择允许，并保持选项为选中状态。"
+
 msgid "The saved KDE permission is no longer valid. Answer the KDE question on your desktop."
 msgstr "已保存的 KDE 权限不再可用。请在桌面上确认 KDE 的权限请求。"
 

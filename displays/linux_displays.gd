@@ -183,7 +183,7 @@ func _query_helper(source: String, option: String) -> Variant:
 	var output: Array = []
 	var encoded := Marshalls.raw_to_base64(source.to_utf8_buffer())
 	var bootstrap := "import base64; exec(base64.b64decode('%s'))" % encoded
-	var code := OS.execute("python3", PackedStringArray(["-c", bootstrap, option]), output, true)
+	var code := OS.execute("python3", PackedStringArray(["-W", "ignore", "-c", bootstrap, option]), output, true)
 	var report := JSON.new()
 	if code in [0, 1] and not output.is_empty() and report.parse(str(output[0])) == OK:
 		return report.data
