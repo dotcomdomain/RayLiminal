@@ -476,7 +476,11 @@ func _input(event: InputEvent) -> void:
 
 func _start_vr_from_cli() -> void:
 	if _vr_needs_renderer_restart():
-		_restart_for_vr()
+		if "--vr-restarted" in OS.get_cmdline_user_args():
+			# Godot fell back to OpenGL again. Another restart would only repeat that.
+			_vr_changed(false, "VR needs a Vulkan graphics driver. Returned to desktop mode.")
+		else:
+			_restart_for_vr()
 	else:
 		vr.start(scene.find_world_3d())
 
@@ -506,7 +510,7 @@ func _restart_for_vr() -> void:
 	var args := PackedStringArray()
 	if OS.has_feature("editor"):
 		args.append_array(["--path", ProjectSettings.globalize_path("res://")])
-	args.append_array(["--rendering-method", "mobile", "--xr-mode", "on", "--", "--vr"])
+	args.append_array(["--rendering-method", "mobile", "--xr-mode", "on", "--", "--vr", "--vr-restarted"])
 	OS.set_restart_on_exit(true, args)
 	get_tree().quit()
 
