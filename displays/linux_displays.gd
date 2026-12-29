@@ -1,11 +1,17 @@
 extends "res://displays/display_panels.gd"
 
+signal tracking_setup_changed
+
 const Workspace = preload("res://spatial/spatial_workspace.gd")
 const SpatialOutput = preload("res://displays/spatial_output.gd")
 const HELPER := "res://linux_bridge/panel_host.py"
 const WINDOW_HELPER := "res://linux_bridge/desktop_window.py"
 const KWIN_HELPER := "res://linux_bridge/kwin_workspace.py"
 const SETUP_HELPER := "res://linux_bridge/setup-linux.sh"
+const TRACKING_RULE := "res://linux_bridge/70-rayliminal.rules"
+const POINTER_SETUP := "--kwin-pointer"
+const TRACKING_SETUP := "--tracking"
+const TRACKING_READY := "Glasses tracking is allowed. Unplug the glasses and reconnect them."
 const DESKTOP_WINDOW := "rayliminal:desktop-window"
 const DESKTOP_MONITOR := "rayliminal:desktop-monitor"
 var panel_sizes: Dictionary = {}
@@ -19,7 +25,9 @@ var setup_status := Label.new()
 var setup_hint := Label.new()
 var install_setup: Button
 var install_pointer: Button
-var installing_pointer := false
+var allow_tracking: Button
+var tracking_notice := ""
+var setup_option := ""
 var setup_pid := -1
 var setup_directory := ""
 var dependency_problem := ""
@@ -97,7 +105,7 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	status.text = "Use Open app on the glasses display."
 	contents.add_child(status)
-	install_pointer = add_button(contents, "Install KDE spatial pointer", _install_linux_support.bind(true))
+	install_pointer = add_button(contents, "Install KDE spatial pointer", _run_setup.bind(POINTER_SETUP))
 	var bundle := OS.get_executable_path().get_base_dir()
 	install_pointer.visible = managed_desktop and FileAccess.file_exists(bundle.path_join("kwin-version.txt"))
 	for label in [setup_status, setup_hint]:
@@ -105,8 +113,13 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 		setup_notice.add_child(label)
 	var setup_actions := HBoxContainer.new()
 	setup_notice.add_child(setup_actions)
-	install_setup = add_button(setup_actions, "Install Linux support", _install_linux_support.bind(false))
+	install_setup = add_button(setup_actions, "Install Linux support", _run_setup.bind(""))
 	add_button(setup_actions, "Check again", _check_dependencies)
+	# The main window shows this button beside its tracking status.
+	allow_tracking = Button.new()
+	allow_tracking.text = "Allow glasses tracking"
+	allow_tracking.pressed.connect(_run_setup.bind(TRACKING_SETUP))
+	allow_tracking.hide()
 	var setup_timer := Timer.new()
 	setup_timer.wait_time = 0.3
 	setup_timer.autostart = true
@@ -181,56 +194,90 @@ func _update_setup_notice() -> void:
 	setup_hint.visible = missing
 
 
-func _install_linux_support(pointer := false) -> void:
+func _run_setup(option: String) -> void:
 	if setup_pid > 0:
 		return
-	setup_directory = ProjectSettings.globalize_path("user://linux-setup-%d" % OS.get_process_id())
-	if DirAccess.make_dir_recursive_absolute(setup_directory) != OK:
-		setup_hint.text = "Could not prepare Linux setup."
+	setup_option = option
+	if not _write_setup_files():
+		_report_setup("Could not prepare Linux setup.")
 		return
-	for resource: String in [SETUP_HELPER, HELPER, WINDOW_HELPER]:
-		var user_path := setup_directory.path_join(resource.get_file())
-		var contents := FileAccess.get_file_as_string(resource)
-		var file := FileAccess.open(user_path, FileAccess.WRITE)
-		if file == null or contents.is_empty():
-			setup_hint.text = "Could not prepare Linux setup."
-			return
-		file.store_string(contents)
-		file.close()
 	var log_path := setup_directory.path_join("setup.log")
 	var result_path := setup_directory.path_join("result")
 	if FileAccess.file_exists(result_path):
 		DirAccess.remove_absolute(result_path)
-	installing_pointer = pointer
-	var option := "--kwin-pointer" if pointer else ("--desktop-windows" if managed_desktop else "")
+	if option.is_empty() and managed_desktop:
+		option = "--desktop-windows"
 	var wrapper := 'RAYLIMINAL_GUI_SETUP=1 bash "$1" "$2" "$5" >"$3" 2>&1; printf "%s" "$?" >"$4"'
 	setup_pid = OS.create_process("bash", PackedStringArray(["-c", wrapper, "rayliminal-setup",
 		setup_directory.path_join(SETUP_HELPER.get_file()), option,
 		log_path, result_path, OS.get_executable_path().get_base_dir()]))
-	install_setup.disabled = setup_pid > 0
-	install_pointer.disabled = setup_pid > 0
-	if pointer:
-		status.text = "Approve the system prompt to install the KDE spatial pointer."
-	setup_hint.text = "Installing Linux support…" if setup_pid > 0 else "Could not start Linux setup."
+	_update_setup_buttons()
+	if setup_pid <= 0:
+		_report_setup("Could not start Linux setup.")
+	elif setup_option == POINTER_SETUP:
+		_report_setup("Approve the system prompt to install the KDE spatial pointer.")
+	elif setup_option == TRACKING_SETUP:
+		_report_setup("Approve the system prompt to allow glasses tracking.")
+	else:
+		_report_setup("Installing Linux support…")
+
+
+func _write_setup_files() -> bool:
+	setup_directory = ProjectSettings.globalize_path("user://linux-setup-%d" % OS.get_process_id())
+	if DirAccess.make_dir_recursive_absolute(setup_directory) != OK:
+		return false
+	for resource: String in [SETUP_HELPER, HELPER, WINDOW_HELPER, TRACKING_RULE]:
+		var contents := FileAccess.get_file_as_string(resource)
+		var file := FileAccess.open(setup_directory.path_join(resource.get_file()), FileAccess.WRITE)
+		if file == null or contents.is_empty():
+			return false
+		file.store_string(contents)
+		file.close()
+	return true
+
+
+func _update_setup_buttons() -> void:
+	for button: Button in [install_setup, install_pointer, allow_tracking]:
+		button.disabled = setup_pid > 0
+
+
+# Each setup reports next to the button that started it.
+func _report_setup(message: String) -> void:
+	if setup_option == TRACKING_SETUP:
+		tracking_notice = message
+		tracking_setup_changed.emit()
+	elif setup_option == POINTER_SETUP:
+		status.text = message
+	else:
+		setup_hint.text = message
+
+
+func _setup_result(fallback: String) -> String:
+	var lines := FileAccess.get_file_as_string(setup_directory.path_join("setup.log")).strip_edges().split("\n", false)
+	# pkexec ends a refusal with this line; the reason stands above it.
+	if lines.size() > 1 and lines[-1].begins_with("This incident has been reported"):
+		lines.remove_at(lines.size() - 1)
+	return fallback if lines.is_empty() else lines[-1]
 
 
 func _poll_setup() -> void:
 	if setup_pid <= 0 or OS.is_process_running(setup_pid):
 		return
 	setup_pid = -1
+	_update_setup_buttons()
 	var result_path := setup_directory.path_join("result")
 	var succeeded := FileAccess.file_exists(result_path) and FileAccess.get_file_as_string(result_path).strip_edges() == "0"
-	install_pointer.disabled = false
-	if installing_pointer:
-		var log := FileAccess.get_file_as_string(setup_directory.path_join("setup.log")).strip_edges()
-		status.text = log.get_slice("\n", log.get_slice_count("\n") - 1) if not log.is_empty() else "KDE pointer setup did not finish."
+	if setup_option == TRACKING_SETUP:
+		_report_setup(TRACKING_READY if succeeded else _setup_result("Glasses tracking setup did not finish."))
+		return
+	if setup_option == POINTER_SETUP:
+		_report_setup(_setup_result("KDE pointer setup did not finish."))
 		return
 	if _check_dependencies():
 		status.text = "Linux support is ready. Use Open app on the glasses display."
 		return
 	if not succeeded:
-		var details := FileAccess.get_file_as_string(setup_directory.path_join("setup.log")).strip_edges()
-		setup_hint.text = details.get_slice("\n", details.get_slice_count("\n") - 1) if not details.is_empty() else "Linux setup did not finish."
+		_report_setup(_setup_result("Linux setup did not finish."))
 
 
 func _notification(what: int) -> void:

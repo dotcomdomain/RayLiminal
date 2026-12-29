@@ -2,6 +2,7 @@ extends RefCounted
 
 const Imu = preload("res://tracking/rayneo_imu.gd")
 const TIMEOUT_MS := 3000
+const PERMISSION_DENIED := "USB permission denied. Click Allow glasses tracking."
 
 var imu := Imu.new()
 var java: Variant
@@ -196,7 +197,7 @@ func _poll_desktop(now: int) -> void:
 				if packet.size() == 5:
 					_connected(packet.decode_u32(1))
 			3: _disconnected("Cannot open the RayNeo HID interface. Close other glasses apps.")
-			4: _disconnected("USB permission denied. Run setup-linux.sh --tracking and reconnect the glasses.")
+			4: _disconnected(PERMISSION_DENIED)
 	if peer_port != 0 and now >= next_ping:
 		_send(0xfe)
 		next_ping = now + 250

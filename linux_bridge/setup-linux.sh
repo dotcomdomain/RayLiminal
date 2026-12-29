@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run from the source tree or an extracted Linux release.
+# Run from the source tree. The app also carries a copy for its own setup buttons.
 set -euo pipefail
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -96,8 +96,9 @@ setup_tracking() {
         install_packages tracking
         has_python || { echo 'Python 3.8 or newer is required for USB tracking.' >&2; return 1; }
     fi
-    as_root install -D -m 0644 -- "$rule" /etc/udev/rules.d/70-rayliminal.rules
-    as_root udevadm control --reload-rules
+    # One root command, so the password prompt appears once.
+    as_root sh -c 'install -D -m 0644 -- "$1" /etc/udev/rules.d/70-rayliminal.rules && udevadm control --reload-rules' \
+        rayliminal-setup "$rule"
     echo 'RayLiminal USB permissions installed. Unplug the glasses and reconnect them.'
 }
 
