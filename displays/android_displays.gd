@@ -183,6 +183,9 @@ func send_key(event: InputEventKey, _from_output := false) -> bool:
 func _process(_delta: float) -> void:
 	if menu.visible:
 		status.text = output_status()
+	for index: int in captured.keys():
+		if not java.isPanelActive(index):
+			restore_texture(index)
 	for index in java.activePanels():
 		if not java.isPanelActive(index):
 			continue

@@ -191,7 +191,9 @@ func click(button: int, pressed: bool) -> void:
 func cancel_drag() -> void:
 	looking = false
 	if dragging != 0 and not arranging and last_hit.z >= 0:
-		adapter.finish_output_gesture(start_hit, last_hit, dragging, Time.get_ticks_msec() - pressed_at)
+		# Release a button already sent to a live pointer, without synthesizing
+		# a tap or swipe on platforms that commit gestures on completion.
+		adapter.output_pointer(last_hit, dragging, false)
 	dragging = 0
 	captured_id = -1
 

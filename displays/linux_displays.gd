@@ -247,7 +247,9 @@ func _present() -> void:
 
 func _ensure_backend() -> bool:
 	if pid > 0:
-		return OS.is_process_running(pid)
+		if OS.is_process_running(pid):
+			return true
+		_clear_backend()
 	instance_dir = ProjectSettings.globalize_path("user://linux-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()])
 	if DirAccess.make_dir_recursive_absolute(instance_dir) != OK:
 		status.text = "Could not create the Linux display workspace."
@@ -398,15 +400,19 @@ func _process(_delta: float) -> void:
 			frame_ids[index] = serial
 			upload_frame(index, file.get_buffer(PANEL_SIZE.x * PANEL_SIZE.y * 4), PANEL_SIZE)
 	if pid > 0 and not OS.is_process_running(pid):
-		if not state is Dictionary:
-			status.text = "The Linux display worker stopped. Check that Python 3 is installed."
-		for index: int in active:
-			restore_texture(index)
-		active.clear()
-		desktop_windows.clear()
-		desktop_monitors.clear()
-		pid = -1
-		set_process(false)
+		_clear_backend()
+		status.text = "The Linux display worker stopped. Open an app to restart it."
+
+
+func _clear_backend() -> void:
+	for index: int in active:
+		restore_texture(index)
+	active.clear()
+	frame_ids.clear()
+	desktop_windows.clear()
+	desktop_monitors.clear()
+	pid = -1
+	set_process(false)
 
 
 func output_status() -> String:

@@ -28,7 +28,7 @@ var image_picker: FileDialog
 var status := Label.new()
 var source_names: Array[String] = []
 var desktop_output: SpatialOutput
-var desktop_screens := OptionButton.new()
+var desktop_screens: OptionButton
 var vr: VrSession
 var vr_button := Button.new()
 var vr_status := Label.new()
@@ -101,6 +101,7 @@ func _ready() -> void:
 		desktop_output.force_native = true
 		desktop_output.controls.adapter = displays
 		add_child(desktop_output)
+		desktop_screens = OptionButton.new()
 		header.add_child(desktop_screens)
 		_refresh_desktop_screens()
 		_button(header, "Present 3D scene", _present_desktop)
@@ -537,10 +538,18 @@ func _restore_panel(index: int) -> void:
 func _load_layout() -> void:
 	var config := ConfigFile.new()
 	config.load(settings_path)
-	spacing = float(config.get_value("workspace", "spacing", 47.0))
-	workspace.set_spacing(spacing)
+	var saved_spacing: Variant = config.get_value("workspace", "spacing", 47.0)
+	spacing = 47.0
+	if (saved_spacing is float or saved_spacing is int) and is_finite(float(saved_spacing)):
+		spacing = clampf(float(saved_spacing), 42.0, 67.0)
 	var legacy := not config.has_section_key("workspace", "panel_count") and config.has_section("panels")
-	var count := LEGACY_PANELS.size() if legacy else maxi(int(config.get_value("workspace", "panel_count", 1)), 1)
+	var saved_count: Variant = config.get_value("workspace", "panel_count", 1)
+	var count := LEGACY_PANELS.size() if legacy else 1
+	if not legacy and saved_count is int and saved_count > 0:
+		# Every saved panel has a layout entry. Bound recovery by the entries
+		# actually present so a damaged count cannot allocate unbounded viewports.
+		var saved_keys := config.get_section_keys("panels") if config.has_section("panels") else PackedStringArray()
+		count = mini(saved_count, maxi(1, saved_keys.size()))
 	while workspace.panels.size() < count:
 		_add_panel()
 	var slots: Variant = config.get_value("workspace", "layout_slots", [])
@@ -551,6 +560,7 @@ func _load_layout() -> void:
 				unique[slot] = true
 		if unique.size() == slots.size():
 			workspace.layout_slots.assign(slots)
+	workspace.set_spacing(spacing)
 	for index in range(count):
 		var source: int = [1, 0, 2][index] if legacy else index
 		var key: String = LEGACY_PANELS[source] if legacy else str(source)
@@ -620,6 +630,7 @@ func _smoke_test() -> void:
 	var restored := workspace.materials[0].albedo_texture == demo_textures[0]
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(test_path))
 	var edited := _test_layout(center)
+	var recovered := _test_layout_recovery()
 	var timed := _test_sample_rates()
 	var survivor := panel_ids[2]
 	var position_before_delete := workspace.panels[2].position
@@ -633,9 +644,9 @@ func _smoke_test() -> void:
 		var pixel := frame.get_pixel(frame.get_width() / 2, frame.get_height() / 2)
 		var corner := frame.get_pixel(0, 0)
 		rendered = Vector3(pixel.r, pixel.g, pixel.b).distance_to(Vector3(corner.r, corner.g, corner.b)) > 0.04
-	var passed: bool = starts_with_one and straight and left and reset and reversed_pan and saved and loaded and restored and edited and timed and deleted_cleanly and rendered
+	var passed: bool = starts_with_one and straight and left and reset and reversed_pan and saved and loaded and restored and edited and recovered and timed and deleted_cleanly and rendered
 	await get_tree().process_frame
-	print("RayLiminal smoke test: ", "passed" if passed else [straight, left, reset, reversed_pan, saved, loaded, restored, edited, timed, deleted_cleanly, rendered])
+	print("RayLiminal smoke test: ", "passed" if passed else [straight, left, reset, reversed_pan, saved, loaded, restored, edited, recovered, timed, deleted_cleanly, rendered])
 	get_tree().quit(0 if passed else 1)
 
 
@@ -656,6 +667,25 @@ func _test_layout(center: Vector2) -> bool:
 	_reset_layout()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(settings_path))
 	return pose_matches and size_matches and rotated and picked and restored and workspace.panel_at(center) == 0
+
+
+func _test_layout_recovery() -> bool:
+	var count := workspace.panels.size()
+	var broken := ConfigFile.new()
+	broken.set_value("workspace", "panel_count", count + 4)
+	broken.set_value("workspace", "spacing", NAN)
+	broken.set_value("workspace", "layout_slots", [1, 0, 2, 3, 4])
+	for index in range(count):
+		broken.set_value("panels", str(index), "invalid layout")
+	if broken.save(settings_path) != OK:
+		return false
+	_load_layout()
+	var recovered := workspace.panels.size() == count and is_equal_approx(spacing, 47.0)
+	recovered = recovered and workspace.panels[1].position.is_equal_approx(Vector3(0, 0, -Workspace.DISTANCE))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(settings_path))
+	workspace.layout_slots.assign(range(count))
+	workspace.set_spacing(spacing)
+	return recovered
 
 
 func _test_sample_rates() -> bool:

@@ -590,3 +590,6 @@ msgstr "请使用目标显示器上的工具栏管理工作区。"
 
 msgid "Swipe to move · Tap to click · Hold to drag"
 msgstr "滑动以移动 · 轻触以点击 · 长按以拖动"
+
+msgid "The Linux display worker stopped. Open an app to restart it."
+msgstr "Linux 显示进程已停止。打开应用可重新启动它。"

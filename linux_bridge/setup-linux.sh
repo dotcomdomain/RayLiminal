@@ -121,7 +121,12 @@ setup_kwin_pointer() {
     kwriteconfig6 --file kwinrc --group Plugins --key rayliminal-pointerEnabled true
     gdbus call --session --dest org.kde.KWin --object-path /Effects \
         --method org.kde.kwin.Effects.loadEffect rayliminal-pointer >/dev/null
-    echo 'KDE spatial pointer installed.'
+    if [[ "$(gdbus call --session --dest org.kde.KWin --object-path /Effects \
+        --method org.kde.kwin.Effects.isEffectLoaded rayliminal-pointer)" != '(true,)' ]]; then
+        echo 'KWin could not load the installed RayLiminal pointer effect. Check the KDE session log.' >&2
+        return 1
+    fi
+    echo 'KDE spatial pointer installed and active.'
 }
 
 case "${1:-}" in

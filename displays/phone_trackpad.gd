@@ -21,6 +21,10 @@ func _ready() -> void:
 
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
+		if event.canceled:
+			clear()
+			accept_event()
+			return
 		if event.pressed:
 			if fingers.is_empty():
 				two_fingers = false
@@ -37,7 +41,7 @@ func _gui_input(event: InputEvent) -> void:
 				hold.stop()
 				if gesture_button == MOUSE_BUTTON_LEFT:
 					_toggle_drag(MOUSE_BUTTON_LEFT)
-				elif travel < 13 and not event.canceled:
+				elif travel < 13:
 					if two_fingers and controls.arranging and not controls.show_apps:
 						_toggle_drag(MOUSE_BUTTON_RIGHT)
 					elif not two_fingers:

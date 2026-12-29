@@ -57,8 +57,14 @@ public final class PanelService extends IPanelService.Stub {
 
     @Override public synchronized void releasePanel(int index, int displayId) {
         enforceCaller();
-        display(index, displayId).release();
-        displays.remove(index);
+        VirtualDisplay panel = display(index, displayId);
+        long token = Binder.clearCallingIdentity();
+        try {
+            panel.release();
+            displays.remove(index);
+        } finally {
+            Binder.restoreCallingIdentity(token);
+        }
     }
 
     @Override public synchronized String launch(int index, int displayId, String packageName) {
@@ -144,7 +150,7 @@ public final class PanelService extends IPanelService.Stub {
             }
             return answer;
         } finally {
-            process.destroy();
+            if (process.isAlive()) process.destroyForcibly();
         }
     }
 
