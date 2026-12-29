@@ -180,50 +180,107 @@ class PermissionTests(unittest.TestCase):
 
 
 class CaptureTests(unittest.TestCase):
-    def test_writes_the_newest_frame_to_the_requested_file(self):
-        size = (4, 2)
-        pixels = bytes(range(32))
-        portal = types.SimpleNamespace(cancelled=False, closed=False)
+    size = (4, 2)
+    pixels = bytes(range(32))
+
+    def capture(self, folder, pulled, **options):
+        """Run the capture. pulled() is called for each frame it asks for and says if there is one."""
+        portal = types.SimpleNamespace(cancelled=False, closed=False, stream_size=None)
         portal.open = lambda: (5, os.open(os.devnull, os.O_RDONLY))
-        portal.glib = types.SimpleNamespace(MainContext=types.SimpleNamespace(
+        portal.glib = types.SimpleNamespace(Error=FakeGLib.Error, MainContext=types.SimpleNamespace(
             default=lambda: types.SimpleNamespace(pending=lambda: False)))
-        buffer = types.SimpleNamespace(get_size=lambda: 32, extract_dup=lambda start, length: pixels)
+        buffer = types.SimpleNamespace(get_size=lambda: 32, extract_dup=lambda start, length: self.pixels)
 
-        class Sink:
-            pulls = 0
-
-            def emit(self, _signal, _timeout):
-                self.pulls += 1
-                portal.cancelled = self.pulls == 3
-                return types.SimpleNamespace(get_buffer=lambda: buffer, get_caps=lambda: caps_of(size))
+        def pull(_signal, _timeout):
+            if pulled(portal):
+                return types.SimpleNamespace(get_buffer=lambda: buffer, get_caps=lambda: caps_of(self.size))
+            return None
 
         def caps_of(shape):
             values = dict(zip(("width", "height"), shape))
             return types.SimpleNamespace(get_structure=lambda index: types.SimpleNamespace(get_value=values.get))
 
         probes, panel_caps = [], []
-        source = types.SimpleNamespace(get_static_pad=lambda name: types.SimpleNamespace(
+        source = types.SimpleNamespace(set_property=lambda name, value: None, get_static_pad=lambda name: types.SimpleNamespace(
             get_current_caps=lambda: caps_of((1080, 1920)), add_probe=lambda kind, call: probes.append(call)))
         panel = types.SimpleNamespace(set_property=lambda name, value: panel_caps.append(value))
-        elements = {"source": source, "panel": panel}
+        elements = {"source": source, "panel": panel, "frames": types.SimpleNamespace(emit=pull)}
         pipeline = types.SimpleNamespace(
-            set_state=lambda state: 1, get_by_name=lambda name: elements.get(name) or Sink(),
+            set_state=lambda state: 1, get_by_name=elements.get,
             get_bus=lambda: types.SimpleNamespace(pop_filtered=lambda events: None))
         gst = types.SimpleNamespace(
             parse_launch=lambda text: pipeline, MSECOND=1, State=types.SimpleNamespace(PLAYING=1, NULL=0),
             StateChangeReturn=types.SimpleNamespace(FAILURE=0),
             PadProbeType=types.SimpleNamespace(BUFFER=1), PadProbeReturn=types.SimpleNamespace(OK=1),
             Caps=types.SimpleNamespace(from_string=str), MessageType=types.SimpleNamespace(ERROR=1, EOS=2))
-        with tempfile.TemporaryDirectory() as folder:
-            target = Path(folder) / "panel-0.rgba"
-            desktop_window.capture(portal, gst, Path(folder), *size, fps=60, frame_path=target)
-            self.assertEqual(target.read_bytes(), desktop_window.FRAME_HEADER.pack(3, *size) + pixels)
-            self.assertEqual(json.loads((Path(folder) / "sizes.json").read_text()),
-                             {"stream": [1080, 1920], "monitor": None})
+        desktop_window.capture(portal, gst, folder, *self.size, frame_path=folder / "panel-0.rgba", **options)
         for _ in range(2):
             probes[0](types.SimpleNamespace(get_current_caps=lambda: caps_of((2, 1))), None)
+        return panel_caps
+
+    def test_writes_the_newest_frame_to_the_requested_file(self):
+        pulls = []
+
+        def pulled(portal):
+            pulls.append(True)
+            portal.cancelled = len(pulls) == 3
+            return True
+
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            panel_caps = self.capture(folder, pulled)
+            self.assertEqual((folder / "panel-0.rgba").read_bytes(),
+                             desktop_window.FRAME_HEADER.pack(3, *self.size, *self.size) + self.pixels)
+            self.assertEqual(json.loads((folder / "sizes.json").read_text()), {"stream": [1080, 1920], "monitor": None})
         self.assertEqual(len(panel_caps), 1)
         self.assertTrue(panel_caps[0].endswith("width=2,height=1"))
+
+    def test_a_turned_frame_can_come_before_the_new_shape(self):
+        turned = []
+
+        class Workspace:
+            def __init__(self, _portal, directory):
+                self.directory = directory
+
+            confirm = None
+
+            def outputs(self):
+                return []
+
+            def new_output(self, _previous):
+                return "Virtual-virtual-xdp-kde-"
+
+            def watch_size(self, _output, resized):
+                self.report = resized
+                resized({"width": 1920, "height": 960, "scale": 1.0})
+                turned.append(self)
+                return lambda: None
+
+            def reset_output(self, _output, rotation="none"):
+                pass
+
+            def clear(self, _output, _parent):
+                pass
+
+        with tempfile.TemporaryDirectory() as name, patch.object(kwin_workspace, "Workspace", Workspace):
+            folder = Path(name)
+            seen = []
+
+            def pulled(portal):
+                header = folder / "panel-0.rgba"
+                seen.append(desktop_window.FRAME_HEADER.unpack(header.read_bytes()[:20]) if header.exists() else None)
+                step = len(seen)
+                if step == 3:
+                    (folder / "turn.json").write_text('{"portrait": true}')
+                elif step == 6:
+                    turned[0].report({"width": 960, "height": 1920, "scale": 1.0})
+                portal.cancelled = step == 9
+                # The first picture, and one while turning. After that the screen stays still.
+                return step in (1, 5)
+
+            self.capture(folder, pulled, screen=True)
+        before, after = (1, *self.size, 1920, 960), (2, *self.size, 960, 1920)
+        self.assertEqual(seen, [None, *[before] * 5, *[after] * 3])
 
 
 class MonitorShapeTests(unittest.TestCase):

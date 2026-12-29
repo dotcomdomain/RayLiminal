@@ -25,8 +25,8 @@ CAPTURE_SIZES = {(960, 540), (1280, 720), DEFAULT_SIZE, (2560, 1440)}
 CAPTURE_RATES = {20, 30, 60, 120}
 FPS = 60
 BANDS = 20
-# Serial number, width and height.
-FRAME_HEADER = struct.Struct("<III")
+# Serial number, width and height, and the width and height of the shape to show it in.
+FRAME_HEADER = struct.Struct("<IIIII")
 X11_LIBRARY = "libX11.so.6"
 XTEST_LIBRARY = "libXtst.so.6"
 DESKTOP_WINDOW_ID = "rayliminal:desktop-window"
@@ -396,7 +396,7 @@ class Panel:
             self.x11.destroy(image)
         if changed:
             self.sequence += 1
-            atomic_write(self.frame_path, FRAME_HEADER.pack(self.sequence, *self.size), self.pixels)
+            atomic_write(self.frame_path, FRAME_HEADER.pack(self.sequence, *self.size, *self.size), self.pixels)
 
     def convert(self, data):
         """Convert BGRX to RGBA, only where the picture changed since the last frame."""

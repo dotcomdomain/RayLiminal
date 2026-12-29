@@ -45,7 +45,8 @@ static func saved_rate(preferences: ConfigFile) -> int:
 	return CAPTURE_RATES[position] if position is int and position in [0, 2] else DEFAULT_RATE
 
 
-func upload_frame(index: int, pixels: PackedByteArray, size: Vector2i) -> void:
+## The window gets the given ratio of width to height, or else that of the picture.
+func upload_frame(index: int, pixels: PackedByteArray, size: Vector2i, ratio := 0.0) -> void:
 	if index not in panel_ids or pixels.size() != size.x * size.y * 4:
 		return
 	var image := Image.create_from_data(size.x, size.y, false, Image.FORMAT_RGBA8, pixels)
@@ -53,7 +54,7 @@ func upload_frame(index: int, pixels: PackedByteArray, size: Vector2i) -> void:
 		captured[index] = ImageTexture.create_from_image(image)
 	else:
 		captured[index].update(image)
-	apply_frame.call(index, captured[index])
+	apply_frame.call(index, captured[index], ratio)
 
 
 func restore_texture(index: int) -> void:

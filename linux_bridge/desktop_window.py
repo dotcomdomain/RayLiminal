@@ -26,7 +26,7 @@ VIRTUAL_SOURCE = 4
 POINTER_DEVICE = 2
 KEYBOARD_DEVICE = 1
 CURSOR_EMBEDDED = 2
-FRAME_HEADER = struct.Struct("<III")
+FRAME_HEADER = struct.Struct("<IIIII")
 PERSIST_UNTIL_REVOKED = 2
 RESTORE_SECONDS = 3
 PORTAL_SIZE = (1920, 1080)
@@ -409,12 +409,8 @@ def take_request(path):
     return contents
 
 
-def frame_pipeline(gst, source, width, height, shape=lambda: None):
-    """Pass on frames in the given shape, or else in the shape in which they arrive.
-
-    KWin always draws the whole virtual monitor into the stream. If the stream has another shape,
-    the picture arrives squeezed, and the shape of the monitor undoes that.
-    """
+def frame_pipeline(gst, source, width, height):
+    """Pass on frames as they arrive, with no more pixels than chosen."""
     pipeline = gst.parse_launch(
         f"{source} ! capsfilter name=source caps=video/x-raw ! videoconvert ! videoscale add-borders=false ! "
         "capsfilter name=panel caps=video/x-raw,format=RGBA ! "
@@ -424,17 +420,17 @@ def frame_pipeline(gst, source, width, height, shape=lambda: None):
 
     size = None
 
-    def follow_shape(pad, _info):
+    def follow_size(pad, _info):
         # This runs in the stream's own thread before a frame continues, so no frame is ever stretched.
         nonlocal size
-        wanted = frame_size((width, height), shape() or caps_size(pad.get_current_caps()))
+        wanted = frame_size((width, height), caps_size(pad.get_current_caps()))
         if wanted != size:
             size = wanted
             panel.set_property("caps", gst.Caps.from_string(
                 "video/x-raw,format=RGBA,pixel-aspect-ratio=1/1,width=%d,height=%d" % size))
         return gst.PadProbeReturn.OK
 
-    pipeline.get_by_name("source").get_static_pad("src").add_probe(gst.PadProbeType.BUFFER, follow_shape)
+    pipeline.get_by_name("source").get_static_pad("src").add_probe(gst.PadProbeType.BUFFER, follow_size)
     return pipeline, pipeline.get_by_name("frames")
 
 
@@ -474,8 +470,7 @@ def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_p
             (directory / "monitor-name").write_text(output)
             monitor = VirtualMonitor(portal, workspace, output, (width, height))
             monitor.prepare()
-        pipeline, sink = frame_pipeline(gst, f"pipewiresrc fd={fd} path={node}", width, height,
-                                        lambda: monitor and monitor.pixels)
+        pipeline, sink = frame_pipeline(gst, f"pipewiresrc fd={fd} path={node}", width, height)
         source = pipeline.get_by_name("source")
         if monitor:
             def ask_for(size):
@@ -491,6 +486,9 @@ def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_p
         events = gst.MessageType.ERROR | gst.MessageType.EOS
         context = portal.glib.MainContext.default()
         sequence = 0
+        # KWin always draws the whole virtual monitor into the stream. If the stream has another shape,
+        # the picture arrives squeezed, and showing it in the shape of the monitor undoes that.
+        pixels = picture = shown = None
         first_frame_deadline = time.monotonic() + 15
         frame_path = frame_path or directory / "frame.rgba"
         pending = frame_path.with_suffix(".tmp")
@@ -526,23 +524,29 @@ def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_p
                 time.sleep(min(wait, 0.01))
                 continue
             sample = sink.emit("try-pull-sample", 50 * gst.MSECOND)
-            if not sample:
-                if sequence == 0 and time.monotonic() >= first_frame_deadline:
-                    raise RuntimeError("The desktop portal approved sharing, but no window frames arrived.")
+            if sample:
+                pacer.accept(time.monotonic())
+                buffer = sample.get_buffer()
+                picture = caps_size(sample.get_caps())
+                if buffer.get_size() != picture[0] * picture[1] * 4:
+                    raise RuntimeError("Unexpected PipeWire window frame size.")
+                pixels = buffer.extract_dup(0, buffer.get_size())
+                shown = None
+            elif picture is None and time.monotonic() >= first_frame_deadline:
+                raise RuntimeError("The desktop portal approved sharing, but no window frames arrived.")
+            # A turned frame can come before KWin reports the new shape, and a still picture sends no other.
+            shape = (monitor and monitor.pixels) or picture
+            if pixels is None or shape == shown or (monitor and monitor.turning):
                 continue
-            pacer.accept(time.monotonic())
-            buffer = sample.get_buffer()
-            picture = caps_size(sample.get_caps())
-            if buffer.get_size() != picture[0] * picture[1] * 4:
-                raise RuntimeError("Unexpected PipeWire window frame size.")
+            shown = shape
             delivered = {"stream": caps_size(source.get_static_pad("src").get_current_caps()), "monitor": monitor and portal.stream_size}
             if delivered != sizes:
                 sizes = delivered
                 write_json(directory / "sizes.json", sizes)
             sequence = (sequence % 0xFFFFFFFF) + 1
             with pending.open("wb") as frame:
-                frame.write(FRAME_HEADER.pack(sequence, *picture))
-                frame.write(buffer.extract_dup(0, buffer.get_size()))
+                frame.write(FRAME_HEADER.pack(sequence, *picture, *shape))
+                frame.write(pixels)
             pending.replace(frame_path)
     finally:
         if monitor:

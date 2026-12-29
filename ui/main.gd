@@ -563,12 +563,12 @@ func _dialog_host() -> Node:
 	return output if is_instance_valid(output) and output.visible else self
 
 
-func _show_platform_frame(id: int, texture: Texture2D) -> void:
+func _show_platform_frame(id: int, texture: Texture2D, ratio := 0.0) -> void:
 	var index := panel_ids.find(id)
 	if index < 0:
 		return
 	var shape := workspace.panel_size(index)
-	workspace.set_panel_texture(index, texture)
+	workspace.set_panel_texture(index, texture, ratio)
 	if shape != workspace.panel_size(index):
 		if zoomed_id >= 0:
 			var zoomed := panel_ids.find(zoomed_id)

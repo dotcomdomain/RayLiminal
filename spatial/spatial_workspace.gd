@@ -333,10 +333,10 @@ func _apply_layout(index: int) -> void:
 	panel.scale = Vector3.ONE * values[3] * nearness
 
 
-func set_panel_texture(index: int, texture: Texture2D) -> void:
+func set_panel_texture(index: int, texture: Texture2D, ratio := 0.0) -> void:
 	assert(index >= 0 and index < materials.size())
 	if texture != null:
-		set_shape(index, texture.get_size().aspect())
+		set_shape(index, ratio if ratio > 0.0 else texture.get_size().aspect())
 	materials[index].albedo_texture = texture
 	materials[index].albedo_color = Color.WHITE if texture != null else Color("#192332")
 

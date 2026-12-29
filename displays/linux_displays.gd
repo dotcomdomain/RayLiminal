@@ -16,7 +16,7 @@ const POINTER_INSTALL := "Clicks cannot reach this screen yet. In the main windo
 const POINTER_ENABLE := "Clicks cannot reach this screen: the KDE effect RayLiminal Spatial Pointer is not active. Turn it on in System Settings → Desktop Effects. If it is not listed there, this build does not include it."
 const SWITCH_HINT := "%s switches keyboard and mouse between the glasses and the desktop."
 const INPUT_AWAY := "Keyboard and mouse are on the desktop. Press %s or click here to come back."
-const FRAME_HEADER := 12
+const FRAME_HEADER := 20
 var switch_key := ""
 var switch_serial := 0
 var panel_sizes: Dictionary[int, Vector2i] = {}
@@ -607,6 +607,7 @@ func _process(_delta: float) -> void:
 			continue
 		var serial := file.get_32()
 		var resolution := Vector2i(file.get_32(), file.get_32())
+		var shape := Vector2(file.get_32(), file.get_32())
 		var pixel_bytes := resolution.x * resolution.y * 4
 		if file.get_length() != FRAME_HEADER + pixel_bytes:
 			continue
@@ -614,7 +615,7 @@ func _process(_delta: float) -> void:
 			frame_ids[index] = serial
 			panel_sizes[index] = resolution
 			_read_source_size(index, resolution)
-			upload_frame(index, file.get_buffer(pixel_bytes), resolution)
+			upload_frame(index, file.get_buffer(pixel_bytes), resolution, shape.aspect())
 	if pid > 0 and not OS.is_process_running(pid):
 		_clear_backend()
 		status.text = "The Linux display worker stopped. Open an app to restart it."
