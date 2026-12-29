@@ -35,6 +35,7 @@ var draw_cursor := true
 var drawn_view: Array = []
 var message := ""
 var show_status_until := 0
+var last_status := ""
 
 
 func _ready() -> void:
@@ -60,7 +61,12 @@ func _process(_delta: float) -> void:
 				entries.append({"id": "", "label": tr("Cancel")})
 				first_app = 0
 			queue_redraw()
-	var current: String = adapter.output_status() if Time.get_ticks_msec() < show_status_until else ""
+	var latest: String = adapter.output_status()
+	if latest != last_status:
+		# News such as a failed app must be readable here, not only on the desktop.
+		last_status = latest
+		show_status_until = maxi(show_status_until, Time.get_ticks_msec() + 8000)
+	var current := latest if Time.get_ticks_msec() < show_status_until else ""
 	if current != message:
 		message = current
 		queue_redraw()
@@ -324,6 +330,8 @@ func fire_action(index: int) -> void:
 				{"id": "spacing", "label": tr("Decrease window spacing"), "value": -1},
 				{"id": "reset", "label": tr("Reset layout")},
 			]
+			if adapter.can_switch_window(id):
+				entries.push_front({"id": "switch_window", "label": tr("Choose another window")})
 			if vr_controls:
 				entries.push_front({"id": "keyboard", "label": tr("Keyboard")})
 	queue_redraw()
@@ -396,10 +404,12 @@ func _draw() -> void:
 		var menu_left := (size.x - app_width) / 2.0
 		var menu_top := size.y - 60 - maxi(1, count) * 36
 		if not window_choice.is_empty():
-			var heading := Rect2(menu_left, menu_top - 32, app_width, 32)
+			var text := tr(str(window_choice.get("heading", "Choose a window")))
+			var height := font.get_multiline_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, app_width - 20, 16).y + 12
+			var heading := Rect2(menu_left, menu_top - height, app_width, height)
 			draw_rect(heading, INK)
-			draw_string(font, heading.position + Vector2(10, 22), tr("Choose a window"),
-				HORIZONTAL_ALIGNMENT_LEFT, heading.size.x - 20, 16, TEXT)
+			draw_multiline_string(font, heading.position + Vector2(10, 6 + font.get_ascent(16)), text,
+				HORIZONTAL_ALIGNMENT_LEFT, app_width - 20, 16, -1, TEXT)
 		if count == 0:
 			draw_rect(Rect2(menu_left, menu_top, app_width, 36), INK)
 			draw_string(font, Vector2(menu_left + 10, menu_top + 23), tr("No launchable apps found"))

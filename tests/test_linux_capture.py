@@ -1,0 +1,280 @@
+"""Offline coverage of panel pacing, the saved KDE permission and window choice."""
+
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import types
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "linux_bridge"))
+
+import desktop_window
+import kwin_workspace
+import panel_host
+
+
+def delivered(fps, arrivals):
+    pacer = panel_host.FramePacer(fps)
+    count = 0
+    for now in arrivals:
+        if pacer.wait(now) <= 0:
+            pacer.accept(now)
+            count += 1
+    return count
+
+
+class PacingTests(unittest.TestCase):
+    def test_reaches_the_selected_rate(self):
+        for source in (60, 120, 144):
+            for fps in (20, 30, 60):
+                # Ten seconds with up to 2 ms of alternating jitter.
+                arrivals = [100 + i / source + (i % 3 - 1) * 0.002 for i in range(source * 10)]
+                self.assertAlmostEqual(delivered(fps, arrivals), fps * 10, delta=fps * 0.2,
+                                       msg=f"{fps} FPS from {source} Hz")
+
+    def test_a_pause_does_not_cause_a_burst(self):
+        pacer = panel_host.FramePacer(60)
+        pacer.accept(100)
+        pacer.accept(200)
+        self.assertGreater(pacer.wait(200.001), 0)
+
+
+class FakeGLib:
+    class Error(Exception):
+        pass
+
+    PRIORITY_DEFAULT = 0
+    VariantType = types.SimpleNamespace(new=lambda signature: signature)
+
+    @staticmethod
+    def Variant(_signature, value):
+        return value
+
+    @staticmethod
+    def unix_signal_add(*_args):
+        return 1
+
+
+class FakePortal(desktop_window.ScreenCast):
+    """Answer portal requests the way KDE does, and note when it would show its dialog."""
+
+    def __init__(self, permission, version=2):
+        bus = types.SimpleNamespace(
+            signal_subscribe=lambda *args: 1,
+            call_with_unix_fd_list_sync=lambda *args: (
+                types.SimpleNamespace(unpack=lambda: (0,)), types.SimpleNamespace(get=lambda index: 7)))
+        gio = types.SimpleNamespace(
+            BusType=types.SimpleNamespace(SESSION=0), bus_get_sync=lambda *args: bus,
+            DBusSignalFlags=types.SimpleNamespace(NONE=0), DBusCallFlags=types.SimpleNamespace(NONE=0))
+        super().__init__(gio, FakeGLib, interactive=True, permission=permission)
+        self.version = version
+        self.valid_token = "valid"
+        self.remember = True
+        self.dialogs = 0
+        self.notices = []
+        self.confirm = lambda notice: self.notices.append(notice) or True
+
+    def call(self, _interface, method, parameters, signature=None, path=None):
+        value = {"AvailableSourceTypes": 7} if method == "GetAll" else self.version
+        return types.SimpleNamespace(unpack=lambda: (value,))
+
+    def request(self, _interface, method, _signature, _arguments, options, slow_message=None):
+        if method == "CreateSession":
+            return {"session_handle": "/session"}
+        if method == "SelectDevices":
+            self.devices_options = options
+        if method != "Start":
+            return {}
+        self.slow_message = slow_message
+        if self.devices_options.get("restore_token") != self.valid_token:
+            self.dialogs += 1
+        result = {"streams": [(5, {"source_type": desktop_window.VIRTUAL_SOURCE})], "devices": 3}
+        if self.remember and self.devices_options.get("persist_mode"):
+            result["restore_token"] = "next"
+        return result
+
+
+class PermissionTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "kde-permission.json"
+
+    def saved(self):
+        return desktop_window.SavedPermission(self.path)
+
+    def test_asks_once_and_survives_a_restart(self):
+        first = FakePortal(self.saved())
+        first.open()
+        self.assertEqual((first.dialogs, first.notices), (1, [desktop_window.PERMISSION_NOTICE]))
+        second = FakePortal(self.saved())
+        second.valid_token = "next"
+        second.open()
+        self.assertEqual((second.dialogs, second.notices), (0, []))
+
+    def test_an_invalid_permission_falls_back_to_one_dialog(self):
+        self.saved().save("revoked")
+        portal = FakePortal(self.saved())
+        portal.open()
+        self.assertEqual(portal.dialogs, 1)
+        self.assertEqual(portal.slow_message, desktop_window.PERMISSION_EXPIRED)
+        self.assertEqual(self.saved().token(), "next")
+
+    def test_a_used_token_is_not_kept_without_a_new_one(self):
+        self.saved().save("valid")
+        portal = FakePortal(self.saved())
+        portal.remember = False
+        portal.open()
+        self.assertEqual(self.saved().token(), "")
+
+    def test_declining_the_notice_opens_nothing(self):
+        portal = FakePortal(self.saved())
+        portal.confirm = lambda _notice: False
+        with self.assertRaises(RuntimeError):
+            portal.open()
+        self.assertEqual(portal.dialogs, 0)
+
+    def test_old_portal_gets_no_persistence_options(self):
+        portal = FakePortal(self.saved(), version=1)
+        portal.open()
+        self.assertEqual(set(portal.devices_options), {"types"})
+        self.assertEqual(portal.notices, [])
+
+    def test_owner_ignores_the_random_unit_part(self):
+        owner = desktop_window.permission_owner
+        prefix = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/"
+        self.assertEqual(owner(prefix + "app-org.kde.konsole-4242.scope\n"), "org.kde.konsole")
+        self.assertEqual(owner(prefix + "app-rayliminal@6f1c.service\n"), "rayliminal")
+        self.assertEqual(owner(prefix + "app-rayliminal.service\n"), "rayliminal")
+        self.assertEqual(owner(prefix + "tab(4242).scope\n"), "")
+        self.assertEqual(owner(""), "")
+
+
+class CaptureTests(unittest.TestCase):
+    def test_writes_the_newest_frame_to_the_requested_file(self):
+        size = (4, 2)
+        pixels = bytes(range(32))
+        portal = types.SimpleNamespace(cancelled=False, closed=False)
+        portal.open = lambda: (5, os.open(os.devnull, os.O_RDONLY))
+        portal.glib = types.SimpleNamespace(MainContext=types.SimpleNamespace(
+            default=lambda: types.SimpleNamespace(pending=lambda: False)))
+        buffer = types.SimpleNamespace(get_size=lambda: 32, extract_dup=lambda start, length: pixels)
+
+        class Sink:
+            pulls = 0
+
+            def emit(self, _signal, _timeout):
+                self.pulls += 1
+                portal.cancelled = self.pulls == 3
+                return types.SimpleNamespace(get_buffer=lambda: buffer)
+
+        pipeline = types.SimpleNamespace(
+            set_state=lambda state: 1, get_by_name=lambda name: Sink(),
+            get_bus=lambda: types.SimpleNamespace(pop_filtered=lambda events: None))
+        gst = types.SimpleNamespace(
+            parse_launch=lambda text: pipeline, MSECOND=1, State=types.SimpleNamespace(PLAYING=1, NULL=0),
+            StateChangeReturn=types.SimpleNamespace(FAILURE=0), MessageType=types.SimpleNamespace(ERROR=1, EOS=2))
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "panel-0.rgba"
+            desktop_window.capture(portal, gst, Path(folder), *size, fps=60, frame_path=target)
+            self.assertEqual(target.read_bytes(), desktop_window.FRAME_HEADER.pack(3) + pixels)
+
+
+class FakeWorkspace(kwin_workspace.Workspace):
+    def __init__(self, windows):
+        self.windows = windows
+        self.portal = types.SimpleNamespace(cancelled=False, closed=False)
+        self.moved = None
+        self.asked = False
+
+    def snapshot(self):
+        return {"outputs": [], "active": "", "windows": list(self.windows)}
+
+    def run(self, _script, target=None, on_event=None):
+        self.moved = target["id"]
+        return True
+
+    def ask(self, entries, _heading):
+        self.asked = True
+        return entries[-2]["id"]
+
+
+class FakeApplication:
+    def __init__(self, workspace):
+        self.workspace = workspace
+        self.launched = False
+
+    def get_filename(self):
+        return "/usr/share/applications/org.kde.kate.desktop"
+
+    def get_startup_wm_class(self):
+        return None
+
+    def get_executable(self):
+        return "kate"
+
+    def list_actions(self):
+        return []
+
+    def launch(self, _files, _context):
+        self.launched = True
+        self.workspace.windows.append(window("new"))
+        return True
+
+
+def window(identifier, output="DP-1"):
+    return {"id": identifier, "desktop": "org.kde.kate", "appClass": "kate", "title": identifier, "output": output}
+
+
+@patch.object(kwin_workspace.time, "sleep", lambda _seconds: None)
+class PlacementTests(unittest.TestCase):
+    def place(self, windows, choose=False):
+        workspace = FakeWorkspace(windows)
+        application = FakeApplication(workspace)
+        workspace.place(application, "Virtual-virtual-xdp-kde--1", choose)
+        return workspace, application
+
+    def test_open_uses_the_most_recent_window_without_asking(self):
+        workspace, application = self.place([window("older"), window("recent")])
+        self.assertEqual((workspace.moved, workspace.asked, application.launched), ("recent", False, False))
+
+    def test_open_starts_an_app_that_is_not_running(self):
+        workspace, application = self.place([])
+        self.assertEqual((workspace.moved, workspace.asked, application.launched), ("new", False, True))
+
+    def test_window_in_another_panel_stays_there(self):
+        workspace, application = self.place([window("taken", "Virtual-virtual-xdp-kde-")])
+        self.assertEqual((workspace.moved, application.launched), ("new", True))
+
+    def test_switching_asks_in_the_glasses(self):
+        workspace, _ = self.place([window("older"), window("recent")], choose=True)
+        self.assertEqual((workspace.moved, workspace.asked), ("older", True))
+
+
+class AskTests(unittest.TestCase):
+    def test_answer_travels_through_the_panel_directory(self):
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            context = types.SimpleNamespace(pending=lambda: False)
+            workspace = kwin_workspace.Workspace.__new__(kwin_workspace.Workspace)
+            workspace.directory = directory
+            workspace.portal = types.SimpleNamespace(cancelled=False, closed=False)
+            workspace.glib = types.SimpleNamespace(
+                MainContext=types.SimpleNamespace(default=lambda: context))
+
+            def answer(_seconds):
+                question = json.loads((directory / "window-choices.json").read_text())
+                self.assertEqual(question["heading"], "Notice")
+                (directory / "window-choice.json").write_text(
+                    json.dumps({"token": question["token"], "id": "continue"}))
+
+            with patch.object(kwin_workspace.time, "sleep", answer):
+                self.assertTrue(workspace.confirm("Notice"))
+            self.assertEqual(list(directory.iterdir()), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

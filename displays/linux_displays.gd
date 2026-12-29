@@ -27,6 +27,7 @@ var missing_dependencies := PackedStringArray()
 var screens := ItemList.new()
 var spatial_output := SpatialOutput.new()
 var instance_dir := ""
+var frames_dir := ""
 var pid := -1
 var request_id := 0
 var frame_ids: Dictionary[int, int] = {}
@@ -461,6 +462,7 @@ func _process(_delta: float) -> void:
 			state = JSON.parse_string(content)
 	if state is Dictionary:
 		panel_sizes = state.get("sizes", {})
+		frames_dir = str(state.get("frames", instance_dir))
 		var next: Array = state.get("panels", []).map(func(id: Variant) -> int: return int(id))
 		desktop_windows = state.get("desktop_windows", []).map(func(id: Variant) -> int: return int(id))
 		desktop_monitors = state.get("desktop_monitors", []).map(func(id: Variant) -> int: return int(id))
@@ -479,7 +481,7 @@ func _process(_delta: float) -> void:
 	for index: int in active:
 		var resolution := _panel_size(index)
 		var pixel_bytes := resolution.x * resolution.y * 4
-		var file := FileAccess.open(instance_dir.path_join("panel-%d/frame.rgba" % index), FileAccess.READ)
+		var file := FileAccess.open(frames_dir.path_join("panel-%d.rgba" % index), FileAccess.READ)
 		if file == null or file.get_length() != 4 + pixel_bytes:
 			continue
 		var serial := file.get_32()
@@ -527,6 +529,16 @@ func pending_window_choice() -> Dictionary:
 			request["panel"] = id
 			return request
 	return {}
+
+
+func can_switch_window(id: int) -> bool:
+	return id in desktop_monitors
+
+
+func switch_window(id: int, app: String) -> void:
+	if can_switch_window(id) and not app.is_empty():
+		_command("open_on_desktop", id, {"app_id": app, "size": [capture_size.x, capture_size.y],
+			"fps": capture_rate, "choose": true})
 
 
 func choose_app_window(id: int, token: String, window: String) -> void:

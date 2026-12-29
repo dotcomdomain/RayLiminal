@@ -737,3 +737,39 @@ msgstr "新应用窗口的捕获分辨率"
 
 msgid "Capture frame rate for new app windows"
 msgstr "新应用窗口的捕获帧率"
+
+msgid "KDE asks once if RayLiminal may control the pointer and keyboard. The question opens on your desktop. Allow it and leave the checkbox selected."
+msgstr "KDE 会请求一次鼠标和键盘操作权限，询问将在桌面上打开。请选择允许，并保持选项为选中状态。"
+
+msgid "The saved KDE permission is no longer valid. Answer the KDE question on your desktop."
+msgstr "已保存的 KDE 权限不再可用。请在桌面上确认 KDE 的权限请求。"
+
+msgid "KDE permission was not granted. Open the app again to retry."
+msgstr "未获得 KDE 权限。请再次打开应用重试。"
+
+msgid "Opening the app was cancelled."
+msgstr "已取消打开应用。"
+
+msgid "Choose another window"
+msgstr "选择其他窗口"
+
+msgid "Continue"
+msgstr "继续"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Open new window"
+msgstr "打开新窗口"
+
+msgid "Window selection cancelled."
+msgstr "已取消选择窗口。"
+
+msgid "Opening %s on the desktop monitor."
+msgstr "正在桌面显示器上打开 %s。"
+
+msgid "App ready. Move the mouse onto the panel to use it."
+msgstr "应用已就绪。将鼠标移到面板上即可使用。"
+
+msgid "App ready. Its window is on the desktop monitor."
+msgstr "应用已就绪。窗口在桌面显示器上。"

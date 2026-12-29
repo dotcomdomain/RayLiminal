@@ -8,8 +8,9 @@ signal output_started
 
 const CAPTURE_SIZES := [Vector2i(960, 540), Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(2560, 1440)]
 const CAPTURE_RATES := [20, 30, 60]
+const DEFAULT_RATE := 60
 var capture_size := Vector2i(1920, 1080)
-var capture_rate := 30
+var capture_rate := DEFAULT_RATE
 var vr_input := false
 var output_preferences := ConfigFile.new()
 
@@ -29,6 +30,16 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 	panel_index = selected
 	apply_frame = apply
 	restore_panel = restore
+
+
+static func saved_rate(preferences: ConfigFile) -> int:
+	var fps: Variant = preferences.get_value("capture", "fps", 0)
+	if fps in CAPTURE_RATES:
+		return fps
+	# Older versions wrote the picker position at every start, chosen or not. Position 1
+	# was their 30 FPS default, so only the other two are known to be a choice.
+	var position: Variant = preferences.get_value("capture", "rate", 1)
+	return CAPTURE_RATES[position] if position is int and position in [0, 2] else DEFAULT_RATE
 
 
 func upload_frame(index: int, pixels: PackedByteArray, size: Vector2i) -> void:
@@ -114,6 +125,14 @@ func output_status() -> String:
 
 func pending_window_choice() -> Dictionary:
 	return {}
+
+
+func can_switch_window(_id: int) -> bool:
+	return false
+
+
+func switch_window(_id: int, _app: String) -> void:
+	pass
 
 
 func choose_app_window(_id: int, _token: String, _window: String) -> void:

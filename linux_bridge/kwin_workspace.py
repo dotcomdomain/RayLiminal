@@ -150,7 +150,7 @@ class Workspace:
             time.sleep(0.15)
         raise RuntimeError("RayLiminal could not identify the new Plasma virtual monitor.")
 
-    def place(self, application, output):
+    def place(self, application, output, choose=False):
         desktop_id = Path(application.get_filename()).stem
         startup_class = application.get_startup_wm_class()
         binary = Path(application.get_executable()).name
@@ -164,7 +164,11 @@ class Workspace:
         choices = matching_windows(snapshot, desktop_id, class_ids, output)
         new_window = next((action for action in application.list_actions()
                            if action.casefold().replace("-", "") == "newwindow"), None)
-        window = self.choose_window(choices, allow_new=True) if choices else None
+        # matching_windows puts the active window first, then the most recently used one.
+        if choose and choices:
+            window = self.choose_window(choices, allow_new=True)
+        else:
+            window = choices[0] if choices else None
         requested_new = window == "new" or (not choices and bool(matching_windows(
             snapshot, desktop_id, class_ids, output, include_assigned=True)))
         if window is None or requested_new:
@@ -183,7 +187,7 @@ class Workspace:
                 if requested_new:
                     choices = [candidate for candidate in choices if candidate["id"] not in previous_ids]
                 if choices:
-                    window = choices[0] if len(choices) == 1 else self.choose_window(choices)
+                    window = choices[0]
                     break
             if requested_new and window is None:
                 raise RuntimeError("The app reused its existing window. Open a new window in the app first.")
@@ -194,10 +198,6 @@ class Workspace:
 
 
     def choose_window(self, windows, allow_new=False):
-        token = uuid.uuid4().hex
-        choices = self.directory / "window-choices.json"
-        choice = self.directory / "window-choice.json"
-        pending = choices.with_suffix(".tmp")
         labels = [window["title"] or window["appClass"] for window in windows]
         counts = Counter(labels)
         duplicates = Counter()
@@ -209,7 +209,24 @@ class Workspace:
             entries.append({"id": window["id"], "label": label})
         if allow_new:
             entries.append({"id": "new", "label": "Open new window", "translate": True})
-        pending.write_text(json.dumps({"token": token, "entries": entries}))
+        answer = self.ask(entries, "Choose a window")
+        if allow_new and answer == "new":
+            return "new"
+        for window in windows:
+            if answer == window["id"]:
+                return window
+        raise RuntimeError("Window selection cancelled.")
+
+    def confirm(self, notice):
+        return self.ask([{"id": "continue", "label": "Continue", "translate": True}], notice) == "continue"
+
+    def ask(self, entries, heading):
+        """Show a list in the glasses toolbar. Return the chosen id, or None without an answer."""
+        token = uuid.uuid4().hex
+        choices = self.directory / "window-choices.json"
+        choice = self.directory / "window-choice.json"
+        pending = choices.with_suffix(".tmp")
+        pending.write_text(json.dumps({"token": token, "heading": heading, "entries": entries}))
         pending.replace(choices)
         deadline = time.monotonic() + 120
         try:
@@ -221,14 +238,9 @@ class Workspace:
                     answer = json.loads(choice.read_text())
                     choice.unlink()
                     if answer["token"] == token:
-                        if allow_new and answer["id"] == "new":
-                            return "new"
-                        for window in windows:
-                            if answer["id"] == window["id"]:
-                                return window
-                        break
+                        return answer["id"]
                 time.sleep(0.05)
-            raise RuntimeError("Window selection cancelled.")
+            return None
         finally:
             choices.unlink(missing_ok=True)
 
