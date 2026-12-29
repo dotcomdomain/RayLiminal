@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-RayLiminal 是基于 Godot 4.5 构建的三自由度（3DoF）工作区，可以显示应用和图片。无需连接眼镜也可运行。未开启追踪时，视角保持不动。RayLiminal 与网页版 RayNeoPlus 工作台是两个独立的项目。
+RayLiminal 是基于 Godot 4.5 构建的三自由度（3DoF）工作区，可以显示应用。无需连接眼镜也可运行。未开启追踪时，视角保持不动。RayLiminal 与网页版 RayNeoPlus 工作台是两个独立的项目。
 
 <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/b0e4bb9c-758a-4a12-9a76-60115cc64304" />
 
@@ -14,7 +14,7 @@ RayLiminal 是基于 Godot 4.5 构建的三自由度（3DoF）工作区，可以
 godot --path .
 ```
 
-选择显示器后点击「显示 3D 场景」。在目标显示器的工具栏上添加和排列面板、重新居中，或用「面板工具」加载图片、设置间距及重置布局。主窗口用于显示器选择、追踪和语言设置。
+选择显示器后点击「显示 3D 场景」。在目标显示器的工具栏上添加和排列面板、重新居中，或用「面板工具」设置间距及重置布局。主窗口用于显示器选择、追踪和语言设置。
 
 ## Android 外接显示器
 
@@ -93,7 +93,7 @@ godot --headless --path . --script tests/rayneo_tracking.gd
 godot --headless --path . --script tests/vr_pose.gd
 ```
 
-在图形桌面上或通过 Xvfb 运行测试时，可以去掉 `--headless`，额外检查渲染预览中是否包含面板。冒烟测试覆盖根据头部姿态选择面板、未开启追踪时视角保持不动、重新居中、加载本地图片、恢复演示纹理，以及编辑并重新加载面板变换。
+在图形桌面上或通过 Xvfb 运行测试时，可以去掉 `--headless`，额外检查渲染预览中是否包含面板。冒烟测试覆盖根据头部姿态选择面板、未开启追踪时视角保持不动、重新居中、显示画面、恢复演示纹理，以及编辑并重新加载面板变换。
 
 ## 构建测试包
 

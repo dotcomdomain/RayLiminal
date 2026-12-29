@@ -17,7 +17,8 @@ func run() -> void:
 	for index in 3:
 		saved.set_value("panels", str(index), PackedFloat32Array(Workspace.DEFAULT_LAYOUT))
 		saved.set_value("sources", str(index), {"type": "app", "app": "app-%d" % index, "label": "App"})
-	saved.set_value("sources", "1", {"type": "image", "path": "user://missing.png", "label": "Gone"})
+	# Older versions could also show images. Such a window is left out, even if the file exists.
+	saved.set_value("sources", "1", {"type": "image", "path": "res://assets/rayliminal.png", "label": "Gone"})
 	saved.save(path)
 	var main := Main.instantiate()
 	main.settings_path = path
