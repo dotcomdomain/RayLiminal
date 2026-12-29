@@ -584,10 +584,22 @@ def main(instance, parent):
     release_helper = None
     release_request = instance / "release-request"
     release_ready = instance / "release-ready"
+    pointer_move = instance / "pointer-move.json"
 
     def stop(signum, frame):
         nonlocal quitting
         quitting = True
+
+    def start_shortcuts():
+        nonlocal release_helper
+        if release_helper is None or release_helper.poll() is not None:
+            release_ready.unlink(missing_ok=True)
+            helper = Path(__file__).with_name("desktop_window.py")
+            with (instance / "release.log").open("wb") as log:
+                release_helper = subprocess.Popen(
+                    [sys.executable, str(helper), "--release-shortcut", str(instance), "--parent", str(parent)],
+                    stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                )
 
     signal.signal(signal.SIGTERM, stop)
     tick = time.monotonic()
@@ -601,6 +613,14 @@ def main(instance, parent):
                         del slots[index]
                         slot.frame_path.unlink(missing_ok=True)
                 last_status = display_status("Pointer released. Desktop apps are still open.")
+            if pointer_move.exists():
+                # Only the session of an open app window may move the pointer.
+                slot = next((slot for slot in slots.values()
+                             if isinstance(slot, DesktopCapture) and slot.managed and slot.ready), None)
+                if slot:
+                    move = {**json.loads(pointer_move.read_text()), "action": "portal_motion"}
+                    atomic_write(slot.directory / "pointer-move.input", json.dumps(move).encode())
+                pointer_move.unlink(missing_ok=True)
             for path in sorted(instance.glob("*.request")):
                 index = action = None
                 try:
@@ -614,7 +634,9 @@ def main(instance, parent):
                         if size not in CAPTURE_SIZES or fps not in CAPTURE_RATES:
                             raise ValueError("Unsupported panel capture settings.")
                         frame_path = frames / f"panel-{index}.rgba"
-                    if action == "launch":
+                    if action == "shortcuts":
+                        start_shortcuts()
+                    elif action == "launch":
                         if index in slots:
                             raise ValueError("Stop the current panel before launching another app in it.")
                         directory = instance / f"panel-{index}"
@@ -663,14 +685,7 @@ def main(instance, parent):
                         directory = instance / f"panel-{index}"
                         if directory.exists():
                             shutil.rmtree(directory)
-                        if release_helper is None or release_helper.poll() is not None:
-                            release_ready.unlink(missing_ok=True)
-                            helper = Path(__file__).with_name("desktop_window.py")
-                            with (instance / "release.log").open("wb") as log:
-                                release_helper = subprocess.Popen(
-                                    [sys.executable, str(helper), "--release-shortcut", str(instance)],
-                                    stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                                )
+                        start_shortcuts()
                         slots[index] = DesktopCapture(directory, app.desktop_file, size, fps, frame_path=frame_path)
                         last_status = display_status("Opening %s on the desktop monitor.", app.name)
                     elif action == "stop" and index in slots:

@@ -16,7 +16,11 @@ const DESKTOP_WINDOW := "rayliminal:desktop-window"
 const DESKTOP_MONITOR := "rayliminal:desktop-monitor"
 const POINTER_INSTALL := "Clicks cannot reach this app yet. In the main window, open Displays and choose Install KDE spatial pointer."
 const POINTER_ENABLE := "Clicks cannot reach this app: the KDE effect RayLiminal Spatial Pointer is not active. Turn it on in System Settings → Desktop Effects. If it is not listed there, this build does not include it."
+const SWITCH_HINT := "%s switches keyboard and mouse between the glasses and the desktop."
+const INPUT_AWAY := "Keyboard and mouse are on the desktop. Press %s or click here to come back."
 const FRAME_HEADER := 12
+var switch_key := ""
+var switch_serial := 0
 var panel_sizes: Dictionary[int, Vector2i] = {}
 var presented_screen := Rect2i()
 var presented_screen_count := 0
@@ -101,6 +105,7 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 	add_button(output, "Present 3D scene", _present)
 	add_button(output, "Stop output", spatial_output.stop)
 	spatial_output.stopped.connect(func() -> void: remember_output("linux", null))
+	spatial_output.input_wanted.connect(func() -> void: _switch_input(false))
 	spatial_output.title = "RayLiminal Spatial Output"
 	spatial_output.visible = false
 	spatial_output.force_native = true
@@ -313,6 +318,9 @@ func _present_screen(target: int) -> void:
 	presented_screen = _screen_area(target)
 	presented_screen_count = DisplayServer.get_screen_count()
 	spatial_output.present(preview, target)
+	if managed_desktop:
+		# The shortcut must work before the first app is open, because the pointer is already held.
+		_command("shortcuts", 0)
 	output_started.emit()
 
 
@@ -526,7 +534,44 @@ func send_key(event: InputEventKey, _from_output := false) -> bool:
 	return true
 
 
+func _poll_switch() -> void:
+	var key_path := instance_dir.path_join("switch-key.json")
+	if FileAccess.file_exists(key_path):
+		switch_key = str(JSON.parse_string(FileAccess.get_file_as_string(key_path)))
+		DirAccess.remove_absolute(key_path)
+		if not switch_key.is_empty():
+			spatial_output.controls.show_notice(tr(SWITCH_HINT) % switch_key)
+	var request := instance_dir.path_join("switch-request")
+	if FileAccess.file_exists(request):
+		var side: Variant = JSON.parse_string(FileAccess.get_file_as_string(request))
+		DirAccess.remove_absolute(request)
+		_switch_input(not spatial_output.is_input_away and side != "glasses")
+
+
+## Give keyboard and mouse to the desktop, or take them back. All windows stay open.
+func _switch_input(to_desktop: bool) -> void:
+	if not spatial_output.visible or (to_desktop and spatial_output.is_input_away):
+		return
+	var controls := spatial_output.controls
+	controls.cancel_drag()
+	spatial_output.is_input_away = to_desktop
+	controls.set_away(tr(INPUT_AWAY) % (switch_key if not switch_key.is_empty() else tr("the shortcut")) if to_desktop else "")
+	if to_desktop:
+		# Without this file the KWin effect lets go of the pointer.
+		DirAccess.remove_absolute(OS.get_environment("XDG_RUNTIME_DIR").path_join("rayliminal-spatial-layout.json"))
+	else:
+		controls.show_notice("Keyboard and mouse are in the glasses.")
+	switch_serial += 1
+	var path := instance_dir.path_join("input-side.json")
+	var file := FileAccess.open(path + ".tmp", FileAccess.WRITE)
+	if file:
+		file.store_string(JSON.stringify({"serial": switch_serial, "side": "desktop" if to_desktop else "glasses"}))
+		file.close()
+		DirAccess.rename_absolute(path + ".tmp", path)
+
+
 func _process(_delta: float) -> void:
+	_poll_switch()
 	_update_spatial_pointer()
 	var state: Variant
 	var state_path := instance_dir.path_join("status.json")
@@ -658,6 +703,12 @@ func _update_spatial_pointer() -> void:
 	var runtime := OS.get_environment("XDG_RUNTIME_DIR")
 	if runtime.is_empty() or not managed_desktop or not spatial_output.visible:
 		native_pointer_active = false
+		spatial_output.controls.draw_cursor = false
+		if spatial_output.is_input_away and not spatial_output.visible:
+			spatial_output.is_input_away = false
+			spatial_output.controls.set_away("")
+		return
+	if spatial_output.is_input_away:
 		spatial_output.controls.draw_cursor = false
 		return
 	var ticks := Time.get_ticks_msec()

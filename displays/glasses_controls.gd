@@ -49,6 +49,7 @@ var message := ""
 var show_status_until := 0
 var notice := ""
 var notice_until := 0
+var away := ""
 var last_status := ""
 
 
@@ -87,6 +88,12 @@ func _process(_delta: float) -> void:
 	if current != message:
 		message = current
 		queue_redraw()
+
+
+## Say that keyboard and mouse are somewhere else, or nothing if they are here.
+func set_away(text: String) -> void:
+	away = text
+	queue_redraw()
 
 
 ## Explain a click that had no effect. News about the app cannot replace it while it shows.
@@ -592,6 +599,10 @@ func _draw() -> void:
 		draw_rect(banner, INK)
 		draw_multiline_string(font, banner.position + Vector2(8, 5 + font.get_ascent(14)), message,
 			HORIZONTAL_ALIGNMENT_LEFT, width - 16, 14, -1, TEXT)
+	if not away.is_empty():
+		var bar := Rect2(left, 12, width, 34)
+		draw_rect(bar, MINT)
+		draw_string(font, bar.position + Vector2(8, 23), away, HORIZONTAL_ALIGNMENT_CENTER, width - 16, 16, INK)
 	if started and not show_apps and dragging == 0:
 		_draw_hint(font)
 	if started and draw_cursor:

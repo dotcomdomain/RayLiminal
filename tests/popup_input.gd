@@ -49,6 +49,59 @@ func click(at: Vector2) -> void:
 		displays.spatial_output._handle_input(event)
 
 
+func put(name: String, text := "") -> void:
+	var file := FileAccess.open(runtime.path_join(name), FileAccess.WRITE)
+	file.store_string(text)
+	file.close()
+
+
+func side() -> Dictionary:
+	return JSON.parse_string(FileAccess.get_file_as_string(runtime.path_join("input-side.json")))
+
+
+func check_switch(middle: Vector2) -> void:
+	var output := displays.spatial_output
+	var controls := output.controls
+	var layout := runtime.path_join("rayliminal-spatial-layout.json")
+	put("switch-key.json", '"Meta+F9"')
+	displays._poll_switch()
+	await process_frame
+	check("names the shortcut", controls.message.begins_with("Meta+F9 switches"))
+	targets()
+	put("switch-request", '"desktop"')
+	displays._poll_switch()
+	displays.spatial_input_tick = -1000
+	displays._update_spatial_pointer()
+	check("desktop has the input", output.is_input_away and side()["side"] == "desktop" and "Meta+F9" in controls.away)
+	check("the pointer is released", not FileAccess.file_exists(layout) and output.visible)
+	var escape := InputEventKey.new()
+	escape.keycode = KEY_ESCAPE
+	escape.pressed = true
+	output._handle_input(escape)
+	check("the view stays open", output.visible)
+	var serial: int = side()["serial"]
+	click(middle)
+	check("a click returns", not output.is_input_away and side()["side"] == "glasses" and side()["serial"] == serial + 1 and controls.away.is_empty())
+	check("targets are back", not targets().is_empty())
+	put("switch-request", '"desktop"')
+	displays._poll_switch()
+	put("switch-request", '"desktop"')
+	displays._poll_switch()
+	check("the shortcut returns too", not output.is_input_away and not FileAccess.file_exists(runtime.path_join("switch-request")))
+	put("switch-request", '"desktop"')
+	displays._poll_switch()
+	displays._switch_input(false)
+	put("switch-request", '"glasses"')
+	displays._poll_switch()
+	check("the first press can enter the glasses", not output.is_input_away and side()["side"] == "glasses")
+	displays._switch_input(true)
+	output.hide()
+	displays._update_spatial_pointer()
+	check("closing the view ends it", not output.is_input_away and controls.away.is_empty())
+	output.show()
+	controls.notice_until = 0
+
+
 func run() -> void:
 	var previous := OS.get_environment("XDG_RUNTIME_DIR")
 	DirAccess.make_dir_recursive_absolute(runtime.path_join("panel-7"))
@@ -113,6 +166,7 @@ func run() -> void:
 		if is_instance_valid(dialog):
 			dialog.free()
 
+	await check_switch(middle)
 	click(controls.buttons[1].get_center())
 	check("layout mode", controls.arranging)
 	click(middle)
@@ -136,7 +190,7 @@ func run() -> void:
 	check("remembered display", displays.preferred_output("linux") == {"index": 1})
 
 	OS.set_environment("XDG_RUNTIME_DIR", previous)
-	for name: String in ["panel-7/monitor-name", "panel-7", "rayliminal-spatial-layout.json", ""]:
+	for name: String in ["panel-7/monitor-name", "panel-7", "rayliminal-spatial-layout.json", "input-side.json", ""]:
 		DirAccess.remove_absolute(runtime.path_join(name))
 	displays.queue_free()
 	view.queue_free()
