@@ -22,8 +22,9 @@ from typing import NamedTuple
 
 DEFAULT_SIZE = (1920, 1080)
 CAPTURE_SIZES = {(960, 540), (1280, 720), DEFAULT_SIZE, (2560, 1440)}
-CAPTURE_RATES = {20, 30, 60}
+CAPTURE_RATES = {20, 30, 60, 120}
 FPS = 60
+BANDS = 20
 FRAME_HEADER = struct.Struct("<I")
 X11_LIBRARY = "libX11.so.6"
 XTEST_LIBRARY = "libXtst.so.6"
@@ -115,9 +116,11 @@ class X11:
                                *([C.POINTER(integer)] * 4), C.POINTER(C.c_uint))
 
 
-def atomic_write(path, data):
+def atomic_write(path, *parts):
     pending = path.with_suffix(".tmp")
-    pending.write_bytes(data)
+    with pending.open("wb") as file:
+        for part in parts:
+            file.write(part)
     pending.replace(path)
 
 
@@ -244,6 +247,7 @@ def recent_log(path):
 class Panel:
     def __init__(self, x11, directory, args, desktop_profile=False, size=DEFAULT_SIZE, fps=60, frame_path=None):
         self.size = size
+        self.fps = fps
         self.pacer = FramePacer(fps)
         self.frame_path = frame_path or directory / "frame.rgba"
         self.x11 = x11
@@ -252,7 +256,8 @@ class Panel:
         self.snap_workspace = None
         self.desktop_profile = desktop_profile
         self.sequence = 0
-        self.previous = b""
+        self.bands = [b""] * BANDS
+        self.pixels = bytearray(b"\xff" * (size[0] * size[1] * 4))
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         auth = directory / "authority"
         with open(auth, "xb", opener=lambda path, flags: os.open(path, flags, 0o600)) as file:
@@ -368,17 +373,29 @@ class Panel:
                 32, 0, 0xff0000, 0xff00, 0xff
             ) or spec.bytes_per_line != width * 4:
                 raise RuntimeError("Unsupported Xvfb pixel format.")
-            raw = C.string_at(spec.data, width * height * 4)
+            changed = self.convert(spec.data)
         finally:
             self.x11.destroy(image)
-        if raw == self.previous:
-            return
-        self.previous = raw
-        rgba = bytearray(raw)
-        rgba[0::4], rgba[2::4] = raw[2::4], raw[0::4]
-        rgba[3::4] = b"\xff" * (width * height)
-        self.sequence += 1
-        atomic_write(self.frame_path, FRAME_HEADER.pack(self.sequence) + rgba)
+        if changed:
+            self.sequence += 1
+            atomic_write(self.frame_path, FRAME_HEADER.pack(self.sequence), self.pixels)
+
+    def convert(self, data):
+        """Convert BGRX to RGBA, only where the picture changed since the last frame."""
+        changed = False
+        length = len(self.pixels) // BANDS
+        for index in range(BANDS):
+            start = index * length
+            end = start + length
+            band = C.string_at(data + start, length)
+            if band == self.bands[index]:
+                continue
+            changed = True
+            self.bands[index] = band
+            self.pixels[start:end:4] = band[2::4]
+            self.pixels[start + 1:end:4] = band[1::4]
+            self.pixels[start + 2:end:4] = band[0::4]
+        return changed
 
     def mouse(self, start, end, duration):
         x11, connection = self.x11, self.connection
@@ -707,7 +724,9 @@ def main(instance, parent):
             if not status.exists() or status.read_bytes() != state:
                 atomic_write(status, state)
             # Subtract the time this round took. A fixed sleep never reaches the full rate.
-            tick = max(tick + 1 / FPS, time.monotonic())
+            # Only an X11 panel set to 120 needs more rounds. Other captures run on their own.
+            rate = max([FPS] + [panel.fps for panel in slots.values() if isinstance(panel, Panel)])
+            tick = max(tick + 1 / rate, time.monotonic())
             time.sleep(max(0.0, tick - time.monotonic()))
     finally:
         for panel in slots.values():

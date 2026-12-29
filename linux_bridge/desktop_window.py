@@ -435,7 +435,7 @@ def main():
     parser.add_argument("--check-json", action="store_true")
     parser.add_argument("--interactive", action="store_true")
     parser.add_argument("--monitor", action="store_true")
-    parser.add_argument("--fps", type=int, choices=(20, 30, 60), default=60)
+    parser.add_argument("--fps", type=int, choices=(20, 30, 60, 120), default=60)
     parser.add_argument("--frame", type=Path)
     parser.add_argument("--permission", type=Path)
     parser.add_argument("--release-shortcut", type=Path)

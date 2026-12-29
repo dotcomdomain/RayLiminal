@@ -5,7 +5,9 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
+import android.hardware.display.VirtualDisplayConfig;
 import android.os.Binder;
+import android.os.Build;
 import android.os.Process;
 import android.view.Surface;
 import java.io.BufferedReader;
@@ -32,7 +34,7 @@ public final class PanelService extends IPanelService.Stub {
         shell = context.createPackageContext("com.android.shell", 0);
     }
 
-    @Override public synchronized int createPanel(int index, Surface surface, int width, int height) {
+    @Override public synchronized int createPanel(int index, Surface surface, int width, int height, int fps) {
         enforceCaller();
         if (index < 0 || surface == null || !surface.isValid()) {
             throw new IllegalArgumentException("Invalid panel surface.");
@@ -49,9 +51,17 @@ public final class PanelService extends IPanelService.Stub {
                     | DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY;
             if (shell.checkSelfPermission("android.permission.ADD_TRUSTED_DISPLAY")
                     == PackageManager.PERMISSION_GRANTED) flags |= TRUSTED_DISPLAY;
-            VirtualDisplay created = manager.createVirtualDisplay(
-                    "RayLiminal app " + (index + 1), width, height,
-                    height >= 1080 ? 240 : 160, surface, flags);
+            String name = "RayLiminal app " + (index + 1);
+            int density = height >= 1080 ? 240 : 160;
+            VirtualDisplay created;
+            if (fps > 60 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                // Android runs a virtual display at 60 Hz unless a rate is requested.
+                created = manager.createVirtualDisplay(
+                        new VirtualDisplayConfig.Builder(name, width, height, density)
+                                .setSurface(surface).setFlags(flags).setRequestedRefreshRate(fps).build());
+            } else {
+                created = manager.createVirtualDisplay(name, width, height, density, surface, flags);
+            }
             if (created == null) throw new IllegalStateException("Android did not create the display.");
             displays.put(index, created);
             sizes.put(index, new android.util.Size(width, height));

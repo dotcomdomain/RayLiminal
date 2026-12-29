@@ -7,7 +7,7 @@ signal open_app_requested(app: String, label: String)
 signal output_started
 
 const CAPTURE_SIZES := [Vector2i(960, 540), Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(2560, 1440)]
-const CAPTURE_RATES := [20, 30, 60]
+const CAPTURE_RATES := [20, 30, 60, 120]
 const DEFAULT_RATE := 60
 var capture_size := Vector2i(1920, 1080)
 var capture_rate := DEFAULT_RATE
@@ -101,6 +101,11 @@ func stop_app_panel(_id: int) -> void:
 
 func is_live_panel(id: int) -> bool:
 	return captured.has(id)
+
+
+## Say what limits capture above 60 FPS on this platform.
+func high_rate_note() -> String:
+	return ""
 
 
 func has_launch_failed(_id: int) -> bool:

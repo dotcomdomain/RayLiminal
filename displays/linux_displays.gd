@@ -380,6 +380,12 @@ func launch_app_panel(id: int, app: String) -> void:
 		_command("launch", id, capture)
 
 
+func high_rate_note() -> String:
+	if managed_desktop:
+		return "Plasma limits app windows to 60 FPS. Shared monitors and windows can reach 120."
+	return "App windows get as close to 120 FPS as this computer allows. A lower resolution helps."
+
+
 func has_launch_failed(id: int) -> bool:
 	return pid <= 0 or id in failed_launches
 
@@ -545,6 +551,19 @@ func choose_app_window(id: int, token: String, window: String) -> void:
 	_command("choose_window", id, {"token": token, "window_id": window})
 
 
+## Title bars can lie over another window. Without an output name the pointer stays on them.
+static func title_targets(bars: Array[Dictionary], view: Vector2) -> Array[Dictionary]:
+	var targets: Array[Dictionary] = []
+	for bar in bars:
+		for part in ["title", "resize"]:
+			var area: Rect2 = bar[part]
+			var corners: Array = []
+			for corner in [area.position, Vector2(area.end.x, area.position.y), area.end, Vector2(area.position.x, area.end.y)]:
+				corners.append([corner.x / view.x, corner.y / view.y])
+			targets.append({"output": "", "corners": corners, "depth": float(bar["depth"]) - 0.001})
+	return targets
+
+
 func _update_spatial_pointer() -> void:
 	var runtime := OS.get_environment("XDG_RUNTIME_DIR")
 	if runtime.is_empty() or not managed_desktop or not spatial_output.visible:
@@ -590,6 +609,7 @@ func _update_spatial_pointer() -> void:
 			if corners.size() == 4:
 				panels.append({"output": FileAccess.get_file_as_string(path), "corners": corners,
 					"depth": panel.global_position.distance_squared_to(camera.global_position)})
+	panels.append_array(title_targets(host.title_bars, host.size))
 	panels.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["depth"] < b["depth"])
 	var pending := target + ".tmp"
 	var file := FileAccess.open(pending, FileAccess.WRITE)

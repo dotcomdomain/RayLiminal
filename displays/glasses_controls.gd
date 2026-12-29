@@ -218,6 +218,9 @@ func click(button: int, pressed: bool) -> void:
 			if (chrome["close"] as Rect2).has_point(cursor):
 				adapter.workspace_action.emit("delete", index)
 				return
+			if (chrome["follow"] as Rect2).has_point(cursor):
+				adapter.workspace_action.emit("follow", index)
+				return
 			if (chrome["maximize"] as Rect2).has_point(cursor):
 				adapter.workspace_action.emit("maximize", index)
 				return
@@ -330,6 +333,9 @@ func fire_action(index: int) -> void:
 				{"id": "spacing", "label": tr("Decrease window spacing"), "value": -1},
 				{"id": "reset", "label": tr("Reset layout")},
 			]
+			if selected >= 0:
+				entries.push_front({"id": "follow", "label":
+					tr("Stop following my head") if adapter.workspace.followed() == selected else tr("Follow my head")})
 			if adapter.can_switch_window(id):
 				entries.push_front({"id": "switch_window", "label": tr("Choose another window")})
 			if vr_controls:
@@ -342,6 +348,8 @@ func _adjust_panel(index: int, delta: Vector2) -> void:
 	var motion := delta * (120.0 / maxf(size.x, 1.0))
 	if chrome_drag == "resize":
 		values[3] *= exp((delta.x + delta.y) * 0.005)
+	elif dragging == MOUSE_BUTTON_LEFT and adapter.workspace.followed() == index:
+		adapter.workspace.move_follow(Vector2(motion.x, -motion.y))
 	elif dragging == MOUSE_BUTTON_LEFT:
 		values[0] += motion.x
 		values[1] -= motion.y
@@ -440,7 +448,12 @@ func show_routed_cursor(point: Vector2) -> void:
 func _draw_titles(font: Font) -> void:
 	if not is_instance_valid(adapter) or not is_instance_valid(camera):
 		return
-	for i in range(adapter.panel_ids.size()):
+	# Draw far to near, so the nearest title bar ends up on top.
+	var order := range(adapter.panel_ids.size())
+	var depths: Array = order.map(func(index: int) -> float:
+		return adapter.workspace.panels[index].global_position.distance_squared_to(camera.global_position))
+	order.sort_custom(func(a: int, b: int) -> bool: return depths[a] > depths[b])
+	for i: int in order:
 		var window: Node3D = adapter.workspace.panels[i]
 		if not window.visible:
 			continue
@@ -458,15 +471,27 @@ func _draw_titles(font: Font) -> void:
 		var title := Rect2(left.x, minf(left.y, right.y) - 26, width, 24)
 		var close := Rect2(title.end.x - 25, title.position.y, 25, title.size.y)
 		var maximize := Rect2(close.position.x - 25, title.position.y, 25, title.size.y)
+		var follow := Rect2(maximize.position.x - 25, title.position.y, 25, title.size.y)
 		var resize := Rect2(corner + Vector2(2, 2), Vector2(18, 18))
-		title_bars.append({"title": title, "close": close, "maximize": maximize, "resize": resize, "index": i})
+		if _covered(title.get_center(), i, depths) or _covered(close.get_center(), i, depths):
+			continue
+		title_bars.push_front({"title": title, "close": close, "maximize": maximize, "follow": follow, "resize": resize, "index": i,
+			"depth": depths[i]})
 		draw_rect(title, INK)
 		draw_string(font, title.position + Vector2(7, 17), adapter.window_title.call(adapter.panel_ids[i]),
-			HORIZONTAL_ALIGNMENT_LEFT, width - 60, 14, TEXT)
+			HORIZONTAL_ALIGNMENT_LEFT, width - 85, 14, TEXT)
+		var following: bool = adapter.workspace.followed() == i
+		draw_circle(follow.get_center(), 6.0, MINT if following else TEXT, false, 1.5, true)
+		draw_circle(follow.get_center(), 3.0 if following else 1.5, MINT if following else TEXT, true, -1, true)
 		draw_string(font, maximize.position + Vector2(6, 17), "□", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, MINT)
 		draw_string(font, close.position + Vector2(6, 17), "×", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, TEXT)
 		draw_rect(resize, INK)
 		draw_line(resize.end - Vector2(13, 3), resize.end - Vector2(3, 13), MINT, 2)
+
+
+func _covered(point: Vector2, index: int, depths: Array) -> bool:
+	var front := int(adapter.workspace.panel_hit(point, camera).z)
+	return front >= 0 and front != index and depths[front] < depths[index]
 
 
 func _draw_keyboard(font: Font) -> void:

@@ -11,6 +11,8 @@ func _initialize() -> void:
 		and rate({"rate": 2}) == 60
 		and rate({"rate": 1, "fps": 30}) == 30
 		and rate({"fps": 20}) == 20
+		and rate({"fps": 120}) == 120
+		and rate({"rate": 0, "fps": 120}) == 120
 		and rate({"fps": 999}) == 60
 		and rate({"rate": "broken"}) == 60
 	)
