@@ -39,7 +39,9 @@ Linux 或 Android 开启外接显示输出后，使用眼镜中的工具栏直�
 
 Linux、Android 和 Windows 均通过 USB 直接读取 IMU 原始报告，并使用 RayLiminal 的共用追踪代码。通过 USB-C 连接眼镜，关闭其他眼镜控制应用，然后开启**眼镜追踪**。状态栏提示正在追踪后，请面向正前方，点击**重新居中**或按 R。预览和外接屏幕上的 3D 场景使用相同的头部朝向。追踪中断时画面会保持最后的姿态，收到有效数据后会重新居中。
 
-### Android 和 Windows USB 访问权限
+### USB 访问权限
+
+在 Linux 上，如果状态栏提示 USB 访问被拒绝，请点击旁边的**允许眼镜追踪**并确认系统提示，然后断开眼镜并重新连接。
 
 在 Android 上，请在系统提示中允许访问 USB 设备。追踪使用 Android 的 USB 主机功能，无需 Shizuku。在 Windows 上，请将 `rayliminal-tracking.exe` 和 `RayLiminal.exe` 放在同一文件夹。辅助程序通过 Windows HID 驱动打开 GT 系列的控制接口。
 

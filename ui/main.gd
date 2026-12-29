@@ -152,6 +152,9 @@ func _ready() -> void:
 	status.custom_minimum_size.x = 260
 	status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	session_row.add_child(status)
+	if displays is LinuxDisplays:
+		session_row.add_child(displays.allow_tracking)
+		displays.tracking_setup_changed.connect(_update_status)
 	if OS.get_name() in ["Linux", "Windows"]:
 		vr = VrSession.new()
 		vr.adapter = displays
@@ -425,6 +428,7 @@ func _set_driver_tracking(enabled: bool) -> void:
 	driver_error = ""
 	driver_message = ""
 	driver_live = false
+	_clear_tracking_notice()
 	if enabled:
 		var error: Error = driver_pose.start()
 		if error != OK:
@@ -453,7 +457,13 @@ func _poll_driver_pose() -> void:
 	if live != driver_live or message != driver_message:
 		driver_live = live
 		driver_message = message
+		_clear_tracking_notice()
 		_update_status()
+
+
+func _clear_tracking_notice() -> void:
+	if displays is LinuxDisplays and displays.setup_pid <= 0:
+		displays.tracking_notice = ""
 
 
 func _set_sweep(_enabled: bool) -> void:
@@ -569,6 +579,12 @@ func _update_status() -> void:
 		message = tr(driver_message)
 	if not driver_error.is_empty():
 		message = tr(driver_error)
+	if displays is LinuxDisplays:
+		var notice: String = displays.tracking_notice
+		var denied := _driver_tracking_enabled() and driver_pose.message == RayNeoUsbPose.PERMISSION_DENIED
+		displays.allow_tracking.visible = denied and notice != LinuxDisplays.TRACKING_READY
+		if not notice.is_empty() and not driver_live:
+			message = tr(notice)
 	status.text = message
 
 

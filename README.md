@@ -53,7 +53,9 @@ The glasses toolbar opens apps directly into their own windows. Window title bar
 
 Linux, Android, and Windows read raw IMU reports directly over USB and use RayLiminal's shared tracking code. Plug in the glasses over USB-C, close other glasses-control apps, and enable **Glasses tracking**. When the status shows a live pose, face forward and click **Recenter** or press R. The preview and external 3D output use the same orientation. The view holds the last pose if tracking stops and recenters when valid data resumes.
 
-### Android and Windows USB access
+### USB access
+
+On Linux, if the status shows that USB permission was denied, click **Allow glasses tracking** beside it and approve the system prompt. Then unplug the glasses and reconnect them.
 
 On Android, approve the system USB permission prompt. Tracking uses Android USB host access independently of Shizuku. On Windows, keep `rayliminal-tracking.exe` beside `RayLiminal.exe`. The helper opens the GT-series control interface through the Windows HID driver.
 
