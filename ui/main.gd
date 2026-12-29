@@ -229,20 +229,23 @@ func _setup_capture(row: Container) -> void:
 	var rate := OptionButton.new()
 	for fps: int in DisplayPanels.CAPTURE_RATES:
 		rate.add_item("%d FPS" % fps)
-	rate.select(clampi(int(preferences.get_value("capture", "rate", 1)), 0, rate.item_count - 1))
-	resolution.tooltip_text = tr("Capture resolution for new app windows")
-	rate.tooltip_text = tr("Capture frame rate for new app windows")
+	rate.select(DisplayPanels.CAPTURE_RATES.find(DisplayPanels.saved_rate(preferences)))
+	resolution.tooltip_text = "Capture resolution for new app windows"
+	rate.tooltip_text = "Capture frame rate for new app windows"
 	row.add_child(resolution)
 	row.add_child(rate)
-	var apply := func(_index: int) -> void:
-		displays.capture_size = DisplayPanels.CAPTURE_SIZES[resolution.selected]
-		displays.capture_rate = DisplayPanels.CAPTURE_RATES[rate.selected]
-		preferences.set_value("capture", "size", resolution.selected)
-		preferences.set_value("capture", "rate", rate.selected)
+	displays.capture_size = DisplayPanels.CAPTURE_SIZES[resolution.selected]
+	displays.capture_rate = DisplayPanels.CAPTURE_RATES[rate.selected]
+	resolution.item_selected.connect(func(index: int) -> void:
+		displays.capture_size = DisplayPanels.CAPTURE_SIZES[index]
+		preferences.set_value("capture", "size", index)
 		preferences.save("user://capture.cfg")
-	resolution.item_selected.connect(apply)
-	rate.item_selected.connect(apply)
-	apply.call(0)
+	)
+	rate.item_selected.connect(func(index: int) -> void:
+		displays.capture_rate = DisplayPanels.CAPTURE_RATES[index]
+		preferences.set_value("capture", "fps", displays.capture_rate)
+		preferences.save("user://capture.cfg")
+	)
 
 
 func _window_title(id: int) -> String:

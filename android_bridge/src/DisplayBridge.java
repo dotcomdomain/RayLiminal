@@ -86,8 +86,10 @@ public final class DisplayBridge {
     private static final class Slot {
         int width = WIDTH;
         int height = HEIGHT;
-        int fps = 30;
-        long lastFrame;
+        int fps = 60;
+        long nextFrame;
+        Image waiting;
+        boolean scheduled;
         final AtomicReference<byte[]> frame = new AtomicReference<>();
         ImageReader reader;
         VirtualDisplay display;
@@ -222,7 +224,7 @@ public final class DisplayBridge {
                     slots.put(index, slot);
                 }
                 if (slot.display == null) {
-                    slot.reader = ImageReader.newInstance(WIDTH, HEIGHT, PixelFormat.RGBA_8888, 2);
+                    slot.reader = ImageReader.newInstance(WIDTH, HEIGHT, PixelFormat.RGBA_8888, 3);
                     Slot receiving = slot;
                     slot.reader.setOnImageAvailableListener(reader -> readFrame(receiving, reader), ui);
                     // OWN_CONTENT_ONLY ensures the phone screen is never mirrored into the panel.
@@ -324,7 +326,7 @@ public final class DisplayBridge {
                 next.width = width;
                 next.height = height;
                 next.fps = fps;
-                next.reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2);
+                next.reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3);
                 next.reader.setOnImageAvailableListener(reader -> readFrame(next, reader), ui);
             }
             pending.add(index);
@@ -469,6 +471,8 @@ public final class DisplayBridge {
         slot.displayId = Display.INVALID_DISPLAY;
         if (slot.pattern != null) slot.pattern.dismiss();
         if (slot.display != null) slot.display.release();
+        if (slot.waiting != null) slot.waiting.close();
+        slot.waiting = null;
         if (slot.reader != null) slot.reader.close();
         slot.pattern = null;
         slot.display = null;
@@ -477,18 +481,39 @@ public final class DisplayBridge {
         slot.frame.set(null);
     }
 
-    private static void readFrame(Slot slot, ImageReader reader) {
+    private void readFrame(Slot slot, ImageReader reader) {
         if (slot.reader != reader || slot.displayId == Display.INVALID_DISPLAY) return;
-        try (Image image = reader.acquireLatestImage()) {
-            if (image == null) return;
+        Image latest = reader.acquireLatestImage();
+        if (latest == null) return;
+        if (slot.waiting != null) slot.waiting.close();
+        slot.waiting = latest;
+        if (slot.scheduled) return;
+        long interval = 1_000_000_000L / slot.fps;
+        // A frame can arrive slightly before its slot. Dropping it would halve the rate.
+        long wait = slot.nextFrame - interval / 4 - System.nanoTime();
+        if (wait <= 0) {
+            copyFrame(slot, interval);
+            return;
+        }
+        // Keep the newest early frame. It may be the last one before the app goes still.
+        slot.scheduled = true;
+        ui.postDelayed(() -> {
+            slot.scheduled = false;
+            if (slot.reader == reader && slot.waiting != null) copyFrame(slot, interval);
+        }, (wait + 999_999) / 1_000_000);
+    }
+
+    private static void copyFrame(Slot slot, long interval) {
+        long now = System.nanoTime();
+        // Count from the slot, not from the frame, so small delays do not add up.
+        slot.nextFrame = (now - slot.nextFrame < interval ? slot.nextFrame : now) + interval;
+        try (Image image = slot.waiting) {
+            slot.waiting = null;
             Image.Plane plane = image.getPlanes()[0];
             if (plane.getPixelStride() != 4) return;
             ByteBuffer source = plane.getBuffer();
             int start = source.position();
             int stride = plane.getRowStride();
-            long now = System.nanoTime();
-            if (now - slot.lastFrame < 1_000_000_000L / slot.fps) return;
-            slot.lastFrame = now;
             int line = slot.width * 4;
             if ((long) start + (slot.height - 1L) * stride + line > source.limit()) return;
             byte[] pixels = new byte[line * slot.height];
