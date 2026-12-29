@@ -8,7 +8,6 @@ const VrSession = preload("res://xr/vr_session.gd")
 const WorkspaceTheme = preload("res://ui/workspace_theme.gd")
 const APP_ICON = preload("res://assets/rayliminal.png")
 const DemoPanel = preload("res://spatial/demo_panel.gd")
-const PoseSimulator = preload("res://tracking/pose_simulator.gd")
 const RayNeoUsbPose = preload("res://tracking/rayneo_usb_pose.gd")
 const SpatialOutput = preload("res://displays/spatial_output.gd")
 const LOCALES := ["", "en", "zh_CN"]
@@ -45,11 +44,6 @@ var displays: DisplayPanels
 var spacing := 47.0
 var image_panel_id := -1
 var save_timer := Timer.new()
-var sweep := CheckButton.new()
-var rate_choice := OptionButton.new()
-var simulator := PoseSimulator.new()
-var last_status_time := 0.0
-var last_motion_tick := 0
 var driver_toggle: CheckButton
 var driver_pose: RayNeoUsbPose
 var driver_message := ""
@@ -137,14 +131,6 @@ func _ready() -> void:
 	language_label.theme_type_variation = &"QuietLabel"
 	settings_row.add_child(language_label)
 	settings_row.add_child(language)
-	sweep.text = "Motion sweep"
-	sweep.toggled.connect(_set_sweep)
-	settings_row.add_child(sweep)
-	for hz in PoseSimulator.RATES:
-		rate_choice.add_item("", hz)
-	rate_choice.select(PoseSimulator.RATES.find(simulator.rate))
-	rate_choice.item_selected.connect(_set_rate)
-	settings_row.add_child(rate_choice)
 
 	var session_row := _bar(stack)
 	status.theme_type_variation = &"QuietLabel"
@@ -188,7 +174,7 @@ func _ready() -> void:
 	language.select(language_index)
 	language.item_selected.connect(_change_language)
 	status.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
-	_refresh_translation()
+	_update_status()
 	if testing:
 		_smoke_test.call_deferred()
 
@@ -217,12 +203,6 @@ func _apply_language(index: int) -> void:
 	if code.is_empty():
 		code = "zh_CN" if OS.get_locale_language() == "zh" else "en"
 	TranslationServer.set_locale(code)
-
-
-func _refresh_translation() -> void:
-	for i in range(rate_choice.item_count):
-		rate_choice.set_item_text(i, tr("%d Hz mock") % rate_choice.get_item_id(i))
-	_update_status()
 
 
 func _setup_capture(row: Container) -> void:
@@ -320,7 +300,7 @@ func _delete_panel(index: int) -> void:
 	demo_textures.remove_at(index)
 	source_names.remove_at(index)
 	selected = mini(index, panel_ids.size() - 1)
-	_refresh_translation()
+	_update_status()
 	save_timer.start()
 
 
@@ -396,17 +376,6 @@ func _process(delta: float) -> void:
 	_restore_next_app()
 	if _driver_tracking_enabled():
 		_poll_driver_pose()
-		return
-	if not sweep.button_pressed:
-		return
-	var now := Time.get_ticks_usec()
-	var elapsed := float(now - last_motion_tick) / 1000000.0
-	last_motion_tick = now
-	if simulator.advance(elapsed) > 0:
-		workspace.set_head_pose(simulator.pose)
-	if simulator.elapsed - last_status_time >= 0.25:
-		last_status_time = simulator.elapsed
-		_update_status()
 
 
 func _view_basis() -> Basis:
@@ -436,9 +405,6 @@ func _set_driver_tracking(enabled: bool) -> void:
 			driver_toggle.set_pressed_no_signal(false)
 			_update_status()
 			return
-		sweep.set_pressed_no_signal(false)
-	sweep.disabled = enabled
-	rate_choice.disabled = enabled
 	if not enabled:
 		driver_pose.stop()
 		_recenter()
@@ -466,31 +432,9 @@ func _clear_tracking_notice() -> void:
 		displays.tracking_notice = ""
 
 
-func _set_sweep(_enabled: bool) -> void:
-	simulator.reset(simulator.rate)
-	last_status_time = 0.0
-	last_motion_tick = Time.get_ticks_usec()
-	angles = Vector2.ZERO
-	workspace.set_head_pose(Quaternion.IDENTITY)
-	workspace.recenter()
-	_update_status()
-
-
-func _set_rate(index: int) -> void:
-	simulator.reset(rate_choice.get_item_id(index))
-	last_status_time = 0.0
-	last_motion_tick = Time.get_ticks_usec()
-	angles = Vector2.ZERO
-	workspace.set_head_pose(Quaternion.IDENTITY)
-	workspace.recenter()
-	_update_status()
-
-
 func _rotate(degrees: Vector2) -> void:
 	if _driver_tracking_enabled():
 		return
-	if sweep.button_pressed:
-		sweep.button_pressed = false
 	angles.x = wrapf(angles.x + degrees.x, -180.0, 180.0)
 	angles.y = clampf(angles.y + degrees.y, -50.0, 50.0)
 	var yaw := Quaternion(Vector3.UP, deg_to_rad(angles.x))
@@ -562,10 +506,10 @@ func _vr_changed(active: bool, message: String) -> void:
 func _recenter() -> void:
 	if vr != null and vr.active:
 		vr.recenter()
-	if sweep.button_pressed or _driver_tracking_enabled():
+	if _driver_tracking_enabled():
 		workspace.recenter()
 		return
-	# For the simulated pose adapter, reset its input to the nominal straight-ahead pose.
+	# Without tracking, return to the straight-ahead pose.
 	angles = Vector2.ZERO
 	workspace.set_head_pose(Quaternion.IDENTITY)
 	workspace.recenter()
@@ -573,8 +517,6 @@ func _recenter() -> void:
 
 func _update_status() -> void:
 	var message := tr("Use the toolbar on the target display to manage your workspace.")
-	if sweep.button_pressed:
-		message = tr("%d simulated samples · %d FPS") % [simulator.samples, Engine.get_frames_per_second()]
 	if not driver_message.is_empty():
 		message = tr(driver_message)
 	if not driver_error.is_empty():
@@ -866,7 +808,7 @@ func _notification(what: int) -> void:
 		driver_error = ""
 		if _driver_tracking_enabled():
 			driver_message = driver_pose.localized_message()
-		_refresh_translation()
+		_update_status()
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and not save_timer.is_stopped():
 		_save_layout()
 
@@ -921,7 +863,7 @@ func _smoke_test() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(test_path))
 	var edited := _test_layout(center)
 	var recovered := _test_layout_recovery()
-	var timed := _test_sample_rates()
+	var still := _test_view_stays_still()
 	var survivor := panel_ids[2]
 	var position_before_delete := workspace.panels[2].position
 	_delete_panel(1)
@@ -934,9 +876,9 @@ func _smoke_test() -> void:
 		var pixel := frame.get_pixel(frame.get_width() / 2, frame.get_height() / 2)
 		var corner := frame.get_pixel(0, 0)
 		rendered = Vector3(pixel.r, pixel.g, pixel.b).distance_to(Vector3(corner.r, corner.g, corner.b)) > 0.04
-	var passed: bool = starts_empty and straight and left and reset and reversed_pan and saved and loaded and restored and edited and recovered and timed and deleted_cleanly and rendered
+	var passed: bool = starts_empty and straight and left and reset and reversed_pan and saved and loaded and restored and edited and recovered and still and deleted_cleanly and rendered
 	await get_tree().process_frame
-	print("RayLiminal smoke test: ", "passed" if passed else [straight, left, reset, reversed_pan, saved, loaded, restored, edited, recovered, timed, deleted_cleanly, rendered])
+	print("RayLiminal smoke test: ", "passed" if passed else [straight, left, reset, reversed_pan, saved, loaded, restored, edited, recovered, still, deleted_cleanly, rendered])
 	get_tree().quit(0 if passed else 1)
 
 
@@ -978,22 +920,8 @@ func _test_layout_recovery() -> bool:
 	return recovered
 
 
-func _test_sample_rates() -> bool:
-	var clock := PoseSimulator.new()
-	for hz in PoseSimulator.RATES:
-		for fps in [30, 60, 120]:
-			clock.reset(hz)
-			var count := 0
-			for frame in range(fps):
-				count += clock.advance(1.0 / fps)
-			if count != hz or not clock.pose.is_equal_approx(PoseSimulator.attitude(1.0)):
-				return false
-			if clock.advance(0.0) != 0:
-				return false
-	_set_rate(PoseSimulator.RATES.find(118))
-	sweep.button_pressed = true
-	last_motion_tick -= 500000
-	_process(0.0)
-	var moved := workspace.camera.quaternion.angle_to(Quaternion.IDENTITY) > 0.2
-	sweep.button_pressed = false
-	return moved
+func _test_view_stays_still() -> bool:
+	workspace.set_head_pose(Quaternion(Vector3.UP, 0.3))
+	var before := workspace.camera.quaternion
+	_process(0.5)
+	return workspace.camera.quaternion.is_equal_approx(before)

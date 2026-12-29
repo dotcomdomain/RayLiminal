@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-RayLiminal 是基于 Godot 4.5 构建的三自由度（3DoF）工作区，可以显示应用和图片。演示模式会模拟头部转动，无需连接眼镜即可运行。RayLiminal 与网页版 RayNeoPlus 工作台是两个独立的项目。
+RayLiminal 是基于 Godot 4.5 构建的三自由度（3DoF）工作区，可以显示应用和图片。无需连接眼镜也可运行。未开启追踪时，视角保持不动。RayLiminal 与网页版 RayNeoPlus 工作台是两个独立的项目。
 
 <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/b0e4bb9c-758a-4a12-9a76-60115cc64304" />
 
@@ -14,7 +14,7 @@ RayLiminal 是基于 Godot 4.5 构建的三自由度（3DoF）工作区，可以
 godot --path .
 ```
 
-选择显示器后点击「显示 3D 场景」。在目标显示器的工具栏上添加和排列面板、重新居中，或用「面板工具」加载图片、设置间距及重置布局。主窗口用于显示器选择、追踪和语言设置。可以开启模拟头部转动，在没有眼镜时测试。
+选择显示器后点击「显示 3D 场景」。在目标显示器的工具栏上添加和排列面板、重新居中，或用「面板工具」加载图片、设置间距及重置布局。主窗口用于显示器选择、追踪和语言设置。
 
 ## Android 外接显示器
 
@@ -71,16 +71,16 @@ USB 适配器负责访问设备并开启或关闭 IMU 数据流。`tracking/rayn
 
 ## 刷新率与采样率
 
-RayNeo 标注的面板刷新率为 [2D 模式 120 Hz、3D 模式 60 Hz](https://www.rayneo.com/blogs/news/rayneo-gt-max-refresh-rate-ppd-explained)。GT Max 通过 USB 提供 IMU 数据的速率及延迟尚未确认。[RayNeo Spatial 报告](https://github.com/william2535/ray-neo-fix/releases)称，Air 4 Pro 在一套测试环境中约为 118 Hz。其他采样率用于模拟测试。模拟时间轴独立于显示刷新率运行，每次渲染使用最新的模拟姿态。此模拟不包含 USB 传输，也不能用于测量从头部移动到画面变化的延迟。
+RayNeo 标注的面板刷新率为 [2D 模式 120 Hz、3D 模式 60 Hz](https://www.rayneo.com/blogs/news/rayneo-gt-max-refresh-rate-ppd-explained)。GT Max 通过 USB 提供 IMU 数据的速率及延迟尚未确认。[RayNeo Spatial 报告](https://github.com/william2535/ray-neo-fix/releases)称，Air 4 Pro 在一套测试环境中约为 118 Hz。
 
 ## 项目结构
 
 - `ui/` 存放主场景和控制界面。
 - `spatial/` 存放 3D 工作区和演示面板。
 - `displays/` 存放各平台的显示适配器和独立输出窗口。
-- `tracking/` 存放姿态模拟、共用的 USB 报告解析和 IMU 数据融合。
+- `tracking/` 存放共用的 USB 报告解析和 IMU 数据融合。
 
-`spatial/spatial_workspace.gd` 管理面板摆放、透视摄像机和命中检测，并接收纹理及 Godot 坐标系下的四元数。渲染可以在复用面板纹理的同时响应头部朝向的变化。`ui/main.gd` 提供模拟姿态和面板内容来源。Godot 将渲染结果呈现在应用窗口中。
+`spatial/spatial_workspace.gd` 管理面板摆放、透视摄像机和命中检测，并接收纹理及 Godot 坐标系下的四元数。渲染可以在复用面板纹理的同时响应头部朝向的变化。`ui/main.gd` 提供头部姿态和面板内容来源。Godot 将渲染结果呈现在应用窗口中。
 
 各平台共用 Godot 渲染器。Android 提供虚拟显示和外接场景输出，Linux 提供独立的 X11 应用面板。Linux、Android 和 Windows 各自使用原生 USB 接口，并共用姿态处理代码。与桌面合成器集成的虚拟显示器、眼镜控制和固件功能仍需实现相应的原生接口。
 
@@ -92,7 +92,7 @@ godot --headless --path . --script tests/rayneo_tracking.gd
 godot --headless --path . --script tests/vr_pose.gd
 ```
 
-在图形桌面上或通过 Xvfb 运行测试时，可以去掉 `--headless`，额外检查渲染预览中是否包含面板。冒烟测试覆盖根据模拟姿态选择面板、重新居中、加载本地图片、恢复演示纹理、编辑并重新加载面板变换，以及在每秒 30、60 和 120 次渲染更新时验证所有模拟采样率。
+在图形桌面上或通过 Xvfb 运行测试时，可以去掉 `--headless`，额外检查渲染预览中是否包含面板。冒烟测试覆盖根据头部姿态选择面板、未开启追踪时视角保持不动、重新居中、加载本地图片、恢复演示纹理，以及编辑并重新加载面板变换。
 
 ## 构建测试包
 

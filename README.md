@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md)
 
-RayLiminal is a 3DoF workspace for apps and images, built with Godot 4.5. The demo uses simulated head rotation and runs without glasses. It is a separate project from the RayNeoPlus browser workbench.
+RayLiminal is a 3DoF workspace for apps and images, built with Godot 4.5. It also runs without glasses. Without tracking the view stays still. It is a separate project from the RayNeoPlus browser workbench.
 
 <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/d48eb02f-23d7-43e8-bfa8-bea88d40b5a1" />
 
@@ -14,7 +14,7 @@ Import `project.godot` in Godot 4.5 and press F6 from the main scene or F5 from 
 godot --path .
 ```
 
-Choose a display and select **Present 3D scene**. Open an app from the workspace toolbar to create its window. Use **Window tools** to open images, save or load named workspaces, set spacing, or reset the layout. The main window handles display selection, tracking, and language. Use **Motion sweep** in the main window to try simulated head rotation without glasses.
+Choose a display and select **Present 3D scene**. Open an app from the workspace toolbar to create its window. Use **Window tools** to open images, save or load named workspaces, set spacing, or reset the layout. The main window handles display selection, tracking, and language.
 
 ## Android external display
 
@@ -83,16 +83,16 @@ Chinese interface glyphs are bundled as RayLiminal Sans SC, a subset of [Noto Sa
 
 ## Timing notes
 
-RayNeo specifies [120 Hz in 2D and 60 Hz in 3D](https://www.rayneo.com/blogs/news/rayneo-gt-max-refresh-rate-ppd-explained) for panel refresh. The GT Max USB IMU delivery rate and latency are unverified. [RayNeo Spatial reports about 118 Hz](https://github.com/william2535/ray-neo-fix/releases) for the Air 4 Pro on one setup. The other rates are simulation scenarios. The simulated timeline advances independently of the display refresh. Each render frame uses the most recent simulated pose. It does not simulate USB transport or benchmark motion-to-photon latency.
+RayNeo specifies [120 Hz in 2D and 60 Hz in 3D](https://www.rayneo.com/blogs/news/rayneo-gt-max-refresh-rate-ppd-explained) for panel refresh. The GT Max USB IMU delivery rate and latency are unverified. [RayNeo Spatial reports about 118 Hz](https://github.com/william2535/ray-neo-fix/releases) for the Air 4 Pro on one setup.
 
 ## How it fits together
 
 - `ui/` contains the main scene and controls.
 - `spatial/` contains the 3D workspace and demo panels.
 - `displays/` contains platform display adapters and the separate output window.
-- `tracking/` contains pose simulation, shared USB report parsing and IMU fusion.
+- `tracking/` contains shared USB report parsing and IMU fusion.
 
-`spatial/spatial_workspace.gd` owns the panel placement, perspective camera, and hit testing. It accepts textures and a quaternion in Godot coordinates. Rendering can respond to new head orientation while reusing the same panel textures. `ui/main.gd` supplies simulated pose and panel sources. Godot presents the resulting image in the app's window.
+`spatial/spatial_workspace.gd` owns the panel placement, perspective camera, and hit testing. It accepts textures and a quaternion in Godot coordinates. Rendering can respond to new head orientation while reusing the same panel textures. `ui/main.gd` supplies the head pose and panel sources. Godot presents the resulting image in the app's window.
 
 The Godot renderer is shared across platforms. Android has a virtual display and external presentation bridge. Linux has independent X11 app panels. Linux, Android, and Windows use their native USB transports with shared pose processing. Desktop compositor-integrated virtual monitors, glasses controls and firmware features still need native integrations.
 
@@ -104,7 +104,7 @@ for test in tests/*.gd; do godot --headless --path . --script "$test"; done
 python3 -m unittest discover -s tests
 ```
 
-Run without `--headless` on a graphical desktop or under Xvfb to also check that the rendered preview contains a panel. The smoke check covers panel selection from simulated poses, recentering, local image loading, and restoring the demo texture, editing and reloading a transformed panel, and all simulated pose rates at 30, 60, and 120 render updates per second.
+Run without `--headless` on a graphical desktop or under Xvfb to also check that the rendered preview contains a panel. The smoke check covers panel selection from head poses, a still view without tracking, recentering, local image loading, restoring the demo texture, and editing and reloading a transformed panel.
 
 ## Build the test packages
 
