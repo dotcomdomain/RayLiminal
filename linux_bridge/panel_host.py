@@ -548,8 +548,8 @@ class DesktopCapture:
         if self.process.poll() is None:
             self.process.terminate()
             try:
-                # Returning a window to its old place takes a moment.
-                self.process.wait(timeout=2)
+                # Returning a window to its old place and turning its monitor back take a moment.
+                self.process.wait(timeout=4)
             except subprocess.TimeoutExpired:
                 self.process.kill()
                 self.process.wait()

@@ -211,8 +211,8 @@ class CaptureTests(unittest.TestCase):
             get_bus=lambda: types.SimpleNamespace(pop_filtered=lambda events: None))
         gst = types.SimpleNamespace(
             parse_launch=lambda text: pipeline, MSECOND=1, State=types.SimpleNamespace(PLAYING=1, NULL=0),
-            StateChangeReturn=types.SimpleNamespace(FAILURE=0), EventType=types.SimpleNamespace(CAPS=3),
-            PadProbeType=types.SimpleNamespace(EVENT_DOWNSTREAM=1), PadProbeReturn=types.SimpleNamespace(OK=1),
+            StateChangeReturn=types.SimpleNamespace(FAILURE=0),
+            PadProbeType=types.SimpleNamespace(BUFFER=1), PadProbeReturn=types.SimpleNamespace(OK=1),
             Caps=types.SimpleNamespace(from_string=str), MessageType=types.SimpleNamespace(ERROR=1, EOS=2))
         with tempfile.TemporaryDirectory() as folder:
             target = Path(folder) / "panel-0.rgba"
@@ -220,8 +220,9 @@ class CaptureTests(unittest.TestCase):
             self.assertEqual(target.read_bytes(), desktop_window.FRAME_HEADER.pack(3, *size) + pixels)
             self.assertEqual(json.loads((Path(folder) / "sizes.json").read_text()),
                              {"stream": [1080, 1920], "monitor": None})
-        event = types.SimpleNamespace(type=3, parse_caps=lambda: caps_of((2, 1)))
-        probes[0](None, types.SimpleNamespace(get_event=lambda: event))
+        for _ in range(2):
+            probes[0](types.SimpleNamespace(get_current_caps=lambda: caps_of((2, 1))), None)
+        self.assertEqual(len(panel_caps), 1)
         self.assertTrue(panel_caps[0].endswith("width=2,height=1"))
 
 
@@ -234,7 +235,8 @@ class MonitorShapeTests(unittest.TestCase):
             resized({"width": width, "height": height, "scale": scale})
             return lambda: None
 
-        def reset_output(output):
+        def reset_output(output, rotation="none"):
+            workspace.rotation = rotation
             workspace.turned.append(output)
             if upright_works:
                 workspace.resized({"width": 1920, "height": 1080, "scale": 1.0})
@@ -281,28 +283,30 @@ class MonitorShapeTests(unittest.TestCase):
         self.assertEqual(portal.stream_size, (1280, 720))
 
     def test_a_window_turns_to_portrait_and_back(self):
-        monitor, workspace, portal = self.monitor((1920, 1080), 1920, 1080)
-        asked, portal.report = [], self.fail
-        monitor.source = asked.append
-        for portrait, size in ((True, (1080, 1920)), (False, (1920, 1080))):
+        monitor, workspace, portal = self.monitor((1280, 720), 1920, 1080)
+        portal.report, monitor.source = self.fail, lambda size: None
+        for portrait, rotation, size in ((True, "right", (720, 1280)), (False, "none", (1280, 720)), (True, "right", (720, 1280))):
             monitor.turn(portrait)
-            # The old shape can still be reported once. It must not undo the request.
-            workspace.resized({"width": size[1], "height": size[0], "scale": 1.0})
-            workspace.resized({"width": size[0], "height": size[1], "scale": 1.0})
+            self.assertEqual(workspace.rotation, rotation)
+            # Another report can come before the change. It must not undo the request.
+            workspace.resized({"width": 1920 if portrait else 1080, "height": 1080 if portrait else 1920, "scale": 1.0})
+            workspace.resized({"width": 1080 if portrait else 1920, "height": 1920 if portrait else 1080, "scale": 1.0})
             monitor.check_turn()
-            self.assertEqual((asked[-1], monitor.requested, monitor.turning), (size, size, None))
-        self.assertEqual(len(asked), 2)
+            self.assertEqual((monitor.chosen, monitor.requested, monitor.turning), (size, size, None))
+        monitor.close()
+        self.assertEqual(workspace.rotation, "none")
 
     def test_a_monitor_that_cannot_turn_stays_as_it_is(self):
-        monitor, _, portal = self.monitor((1280, 720), 1920, 1080)
-        asked, messages = [], []
-        monitor.source, portal.report = asked.append, messages.append
+        monitor, workspace, portal = self.monitor((1280, 720), 1920, 1080)
+        messages = []
+        portal.report = messages.append
+        monitor.pixels = (1920, 1080)
+        monitor.workspace = types.SimpleNamespace(reset_output=lambda _output, rotation: messages.append(rotation))
         monitor.turn(True)
         monitor.turning = 1
         monitor.check_turn()
         monitor.check_turn()
-        self.assertEqual(asked, [(720, 1280), (1280, 720)])
-        self.assertEqual(len(messages), 1)
+        self.assertEqual((messages, monitor.chosen), (["right", "none", "This window could not be turned."], (1280, 720)))
 
     def test_only_our_own_monitor_is_turned(self):
         listing = ("\x1b[01;32mOutput: \x1b[0;0m1 DP-1 aaaa-1\n\tRotation: 2\n"
@@ -316,6 +320,8 @@ class MonitorShapeTests(unittest.TestCase):
             workspace.reset_output("Virtual-virtual-xdp-kde-org.app.x")
             self.assertEqual([call.args[0] for call in run.call_args_list],
                              [["kscreen-doctor", "-o"], ["kscreen-doctor", "output.bbbb-2.rotation.none", "output.bbbb-2.scale.1"]])
+            workspace.reset_output("Virtual-virtual-xdp-kde-org.app.x", "right")
+            self.assertEqual(run.call_args.args[0][1], "output.bbbb-2.rotation.right")
         with patch.object(kwin_workspace.subprocess, "run", side_effect=FileNotFoundError):
             workspace.reset_output("Virtual-virtual-xdp-kde-org.app.x")
 
