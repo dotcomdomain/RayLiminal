@@ -289,6 +289,8 @@ func _delete_panel(index: int) -> void:
 	panel_ids.remove_at(index)
 	window_sources.remove_at(index)
 	restore_ids.erase(id)
+	if restoring_id == id:
+		restoring_id = -1
 	if displays != null:
 		displays.stop_app_panel(id)
 		displays.captured.erase(id)
@@ -677,7 +679,8 @@ func _restore_next_app() -> void:
 	if not ((is_instance_valid(output) and output.visible) or (vr != null and vr.active) or displays.is_output_active()):
 		return
 	var now := Time.get_ticks_msec()
-	if restoring_id >= 0 and not displays.is_live_panel(restoring_id) and now < restore_deadline:
+	if (restoring_id >= 0 and not displays.is_live_panel(restoring_id)
+			and not displays.has_launch_failed(restoring_id) and now < restore_deadline):
 		return
 	restoring_id = -1
 	while not restore_ids.is_empty():

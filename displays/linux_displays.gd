@@ -33,6 +33,7 @@ var frame_ids: Dictionary[int, int] = {}
 var active: Array = []
 var desktop_windows: Array = []
 var desktop_monitors: Array = []
+var failed_launches: Array = []
 var spatial_input_tick := 0
 var native_pointer_active := false
 var managed_desktop := (
@@ -355,6 +356,10 @@ func launch_app_panel(id: int, app: String) -> void:
 		_command("launch", id, capture)
 
 
+func has_launch_failed(id: int) -> bool:
+	return pid <= 0 or id in failed_launches
+
+
 func stop_app_panel(id: int) -> void:
 	if pid > 0 and id >= 0:
 		_command("stop", id)
@@ -436,6 +441,7 @@ func _process(_delta: float) -> void:
 		var next: Array = state.get("panels", []).map(func(id: Variant) -> int: return int(id))
 		desktop_windows = state.get("desktop_windows", []).map(func(id: Variant) -> int: return int(id))
 		desktop_monitors = state.get("desktop_monitors", []).map(func(id: Variant) -> int: return int(id))
+		failed_launches = state.get("failed", []).map(func(id: Variant) -> int: return int(id))
 		for index: int in active:
 			if index not in next:
 				restore_texture(index)
@@ -479,6 +485,7 @@ func _clear_backend() -> void:
 	panel_sizes.clear()
 	desktop_windows.clear()
 	desktop_monitors.clear()
+	failed_launches.clear()
 	pid = -1
 	set_process(false)
 

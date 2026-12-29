@@ -92,6 +92,10 @@ func is_live_panel(id: int) -> bool:
 	return captured.has(id)
 
 
+func has_launch_failed(_id: int) -> bool:
+	return false
+
+
 func output_pointer(_hit: Vector3, _button: int, _pressed: bool) -> void:
 	pass
 

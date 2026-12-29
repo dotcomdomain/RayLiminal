@@ -46,6 +46,7 @@ public final class DisplayBridge {
     private final ConcurrentHashMap<Integer, Slot> slots = new ConcurrentHashMap<>();
     private final ExecutorService calls = Executors.newSingleThreadExecutor();
     private final Set<Integer> pending = ConcurrentHashMap.newKeySet();
+    private final Set<Integer> failed = ConcurrentHashMap.newKeySet();
     private final Set<Integer> stopAfterLaunch = ConcurrentHashMap.newKeySet();
     private final Shizuku.UserServiceArgs serviceArgs;
     private volatile IPanelService helper;
@@ -328,6 +329,7 @@ public final class DisplayBridge {
                 next.reader.setOnImageAvailableListener(reader -> readFrame(next, reader), ui);
             }
             pending.add(index);
+            failed.remove(index);
             report("Opening %s through Shizuku…", packageName);
             calls.execute(() -> {
                 String failure;
@@ -348,6 +350,7 @@ public final class DisplayBridge {
                         return;
                     }
                     if (closed || host != helper || !result.isEmpty()) {
+                        failed.add(index);
                         if (next != previous) releasePanel(index, next);
                         if (!closed) {
                             if (result.isEmpty()) report("Shizuku disconnected.");
@@ -363,6 +366,10 @@ public final class DisplayBridge {
                 });
             });
         });
+    }
+
+    public boolean hasLaunchFailed(int index) {
+        return failed.contains(index);
     }
 
     public boolean isAppPanel(int index) {

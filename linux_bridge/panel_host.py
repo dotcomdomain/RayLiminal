@@ -502,6 +502,7 @@ def main(instance, parent):
     instance.chmod(0o700)
     x11 = None
     slots = {}
+    failed = set()
     last_status = display_status("Linux display backend ready.")
     quitting = False
     release_helper = None
@@ -524,6 +525,7 @@ def main(instance, parent):
                         (slot.directory / "frame.rgba").unlink(missing_ok=True)
                 last_status = display_status("Pointer released. Desktop apps are still open.")
             for path in sorted(instance.glob("*.request")):
+                index = action = None
                 try:
                     request = json.loads(path.read_text())
                     index, action = request["index"], request["action"]
@@ -616,6 +618,8 @@ def main(instance, parent):
                     last_status = display_status(str(error))
                 finally:
                     path.unlink(missing_ok=True)
+                    if isinstance(index, int) and action in {"launch", "open_on_desktop"}:
+                        (failed.discard if index in slots else failed.add)(index)
             for index, panel in list(slots.items()):
                 failure = None
                 try:
@@ -640,6 +644,7 @@ def main(instance, parent):
                 except (OSError, RuntimeError) as error:
                     failure = display_status(str(error))
                 if failure is not None:
+                    failed.add(index)
                     panel.close()
                     del slots[index]
                     (panel.directory / "frame.rgba").unlink(missing_ok=True)
@@ -649,7 +654,8 @@ def main(instance, parent):
                                 "desktop_windows": sorted(i for i, panel in slots.items()
                                                           if isinstance(panel, DesktopCapture) and not panel.managed),
                                 "desktop_monitors": sorted(i for i, panel in slots.items()
-                                                           if isinstance(panel, DesktopCapture) and panel.managed and panel.ready)}).encode()
+                                                           if isinstance(panel, DesktopCapture) and panel.managed and panel.ready),
+                                "failed": sorted(failed)}).encode()
             status = instance / "status.json"
             if not status.exists() or status.read_bytes() != state:
                 atomic_write(status, state)
