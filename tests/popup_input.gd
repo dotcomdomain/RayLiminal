@@ -94,6 +94,22 @@ func check_switch(middle: Vector2) -> void:
 	put("switch-request", '"glasses"')
 	displays._poll_switch()
 	check("the first press can enter the glasses", not output.is_input_away and side()["side"] == "glasses")
+	output._handle_input(escape)
+	check("Escape does not close the view", output.visible)
+	var close := InputEventKey.new()
+	close.keycode = KEY_X
+	close.meta_pressed = true
+	close.shift_pressed = true
+	close.pressed = true
+	for own_shortcut in [false, true]:
+		output.shortcut_closes = own_shortcut
+		output._handle_input(close)
+		check("the keys close the view only without KDE's shortcut", output.visible != own_shortcut)
+	output.show()
+	put("close-request")
+	displays._poll_switch()
+	check("KDE's shortcut closes the view", not output.visible and not FileAccess.file_exists(runtime.path_join("close-request")))
+	output.show()
 	displays._switch_input(true)
 	output.hide()
 	displays._update_spatial_pointer()

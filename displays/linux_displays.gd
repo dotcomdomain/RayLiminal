@@ -107,6 +107,8 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 	spatial_output.title = "RayLiminal Spatial Output"
 	spatial_output.visible = false
 	spatial_output.force_native = true
+	spatial_output.escape_closes = false
+	spatial_output.shortcut_closes = not managed_desktop
 	spatial_output.controls.adapter = self
 	add_child(spatial_output)
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -555,6 +557,11 @@ func _poll_switch() -> void:
 		DirAccess.remove_absolute(key_path)
 		if not switch_key.is_empty():
 			spatial_output.controls.show_notice(tr(SWITCH_HINT) % switch_key)
+	var close_request := instance_dir.path_join("close-request")
+	if FileAccess.file_exists(close_request):
+		DirAccess.remove_absolute(close_request)
+		if spatial_output.visible:
+			spatial_output.stop()
 	var request := instance_dir.path_join("switch-request")
 	if FileAccess.file_exists(request):
 		var side: Variant = JSON.parse_string(FileAccess.get_file_as_string(request))

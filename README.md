@@ -52,6 +52,7 @@ RayLiminal's launcher is **Open app** in the toolbar on Android, and in **Window
 
 - On Linux, move the mouse onto the glasses output. In **App** mode, clicks, scrolling, and typing go to the focused window. In **Layout** mode, left-drag moves a panel, right-drag rotates it, the wheel resizes it, and Shift + wheel adjusts distance. F2 switches modes and F3 recenters.
 - On Plasma, **Meta+Shift+G** switches keyboard and mouse between the glasses and the desktop. All windows stay open. A bar in the glasses view shows when they are on the desktop, and a click into that view also brings them back. If no screen is open, move the mouse out of the glasses screen yourself. You can change the key in System Settings → Keyboard → Shortcuts, under KWin. **Meta+Shift+Escape** still removes all screens and leaves the apps running.
+- On Linux, **Meta+Shift+X** closes the glasses view. Escape goes to the app on the screen. On Plasma you can change the shortcut in the same place as Meta+Shift+G. You can also close the view in the main window with **Displays → Stop output**.
 - On Android, tap **Trackpad** on the phone after starting external output. Swipe to move the cursor and tap to click. Two-finger swipes scroll in App mode and pinches resize panels in Layout mode. Hold one finger to drag. In Layout mode, tap with two fingers to start rotating the selected panel, then tap again to release it. Use the trackpad’s text field or Back button as needed. Android and Shizuku permission prompts use the phone screen.
 
 ## RayNeo GT / GT Max head tracking

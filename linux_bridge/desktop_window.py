@@ -699,6 +699,8 @@ def run_shortcuts(portal, directory, parent):
             write_json(directory / "switch-key.json", switch.key())
         elif event in {"desktop", "glasses"}:
             write_json(directory / "switch-request", event)
+        elif event == "close":
+            (directory / "close-request").touch()
         elif event == "release":
             (directory / "release-request").touch()
         elif event == "unavailable":

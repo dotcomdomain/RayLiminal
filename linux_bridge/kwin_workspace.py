@@ -16,6 +16,7 @@ CALLBACK_PATH = "/org/rayliminal/Workspace"
 VIRTUAL_PREFIX = "Virtual-virtual-xdp-kde-"
 SWITCH_ACTION = "RayLiminalSwitchInput"
 SWITCH_KEY = "Meta+Shift+G"
+CLOSE_KEY = "Meta+Shift+X"
 OUTPUTS = "send(workspace.screens.map(output => output.name));"
 WATCH_SIZE = """
 const output = workspace.screens.find(candidate => candidate.name === target.output);
@@ -51,10 +52,11 @@ registerShortcut("%s", "Switch keyboard and mouse between RayLiminal and the des
     const output = outputUnder(workspace.cursorPos);
     send(findScene() && (isVirtual(output) || showsScene(output)) ? "desktop" : "glasses");
 });
+registerShortcut("RayLiminalCloseView", "Close the RayLiminal glasses view", "%s", () => send("close"));
 const ready = registerShortcut("RayLiminalReleasePointer", "Release RayLiminal pointer",
                                "Meta+Shift+Escape", () => send("release"));
 send(ready ? "ready" : "unavailable");
-""" % (SWITCH_ACTION, SWITCH_KEY)
+""" % (SWITCH_ACTION, SWITCH_KEY, CLOSE_KEY)
 
 # Runs as long as the glasses view is open, and starts again when keyboard and mouse change sides.
 PLACE_WINDOWS = OUTPUT_KINDS + """
