@@ -32,6 +32,7 @@ var pressed_at := 0
 var captured_id := -1
 var started := false
 var draw_cursor := true
+var drawn_view: Array = []
 var message := ""
 var show_status_until := 0
 
@@ -45,6 +46,7 @@ func _ready() -> void:
 func _process(_delta: float) -> void:
 	if not visible or not is_instance_valid(adapter):
 		return
+	_follow_view()
 	var pending: Dictionary = adapter.pending_window_choice()
 	if pending.is_empty() or pending.get("token") != handled_choice:
 		if pending != window_choice:
@@ -66,6 +68,18 @@ func _process(_delta: float) -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_TRANSLATION_CHANGED:
+		queue_redraw()
+
+
+func _follow_view() -> void:
+	# Title bars are drawn where the windows appear, so they move with the head too.
+	if not is_instance_valid(camera):
+		return
+	var view: Array = [camera.global_transform, adapter.panel_ids.duplicate()]
+	for window: Node3D in adapter.workspace.panels:
+		view.append(window.global_transform if window.visible else null)
+	if view != drawn_view:
+		drawn_view = view
 		queue_redraw()
 
 
