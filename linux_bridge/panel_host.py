@@ -679,9 +679,24 @@ def main(instance, parent):
         shutil.rmtree(instance, ignore_errors=True)
 
 
+def has_ended(child):
+    """A launcher may exit successfully and leave the app running in its process group."""
+    status = child.poll()
+    if status != 0:
+        return status is not None
+    try:
+        os.killpg(child.pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        pass
+    return False
+
+
 def update_app_panel(index, panel):
     children = ((panel.server, "xvfb.log"), (panel.wm, "wm.log"), (panel.app, "app.log"))
-    failed_log = next((name for child, name in children if child.poll() is not None), None)
+    failed_log = next((name for child, name in children
+                       if (has_ended(child) if child is panel.app else child.poll() is not None)), None)
     if failed_log is None:
         panel.frame()
         return None
