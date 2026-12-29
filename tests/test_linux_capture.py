@@ -259,8 +259,8 @@ class CaptureTests(unittest.TestCase):
             def reset_output(self, _output, rotation="none"):
                 pass
 
-            def clear(self, _output, _parent):
-                pass
+            def clear(self, output, parent):
+                turned.append((output, parent))
 
         with tempfile.TemporaryDirectory() as name, patch.object(kwin_workspace, "Workspace", Workspace):
             folder = Path(name)
@@ -278,8 +278,9 @@ class CaptureTests(unittest.TestCase):
                 # The first picture, and one while turning. After that the screen stays still.
                 return step in (1, 5)
 
-            self.capture(folder, pulled, screen=True)
+            self.capture(folder, pulled, screen=True, parent=42)
         before, after = (1, *self.size, 1920, 960), (2, *self.size, 960, 1920)
+        self.assertEqual(turned[1:], [("Virtual-virtual-xdp-kde-", 42)])
         self.assertEqual(seen, [None, *[before] * 5, *[after] * 3])
 
 

@@ -535,7 +535,7 @@ class DesktopCapture:
         if self.managed:
             # Next to the instance directories, so the permission outlives this run.
             permission = directory.parent.parent / "kde-permission.json"
-            command.extend(("--interactive", "--permission", str(permission)))
+            command.extend(("--interactive", "--permission", str(permission), "--parent", str(os.getppid())))
         with (directory / "capture.log").open("wb") as log:
             self.process = subprocess.Popen(
                 command,
@@ -547,7 +547,7 @@ class DesktopCapture:
         if self.process.poll() is None:
             self.process.terminate()
             try:
-                # Turning the monitor back takes a moment.
+                # Moving the windows and turning the monitor back take a moment.
                 self.process.wait(timeout=4)
             except subprocess.TimeoutExpired:
                 self.process.kill()

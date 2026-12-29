@@ -14,6 +14,8 @@ SCRIPTING = "org.kde.kwin.Scripting"
 CALLBACK = "org.rayliminal.Workspace"
 CALLBACK_PATH = "/org/rayliminal/Workspace"
 VIRTUAL_PREFIX = "Virtual-virtual-xdp-kde-"
+SWITCH_ACTION = "RayLiminalSwitchInput"
+SWITCH_KEY = "Meta+Shift+G"
 OUTPUTS = "send(workspace.screens.map(output => output.name));"
 WATCH_SIZE = """
 const output = workspace.screens.find(candidate => candidate.name === target.output);
@@ -26,20 +28,78 @@ if (output) {
 }
 """
 
-FOCUS = """
-const scene = workspace.windowList().find(window =>
+# The three kinds of outputs: our virtual ones, the one that shows the glasses view, and normal ones.
+OUTPUT_KINDS = """
+const findScene = () => workspace.windowList().find(window =>
     window.pid === target.pid && String(window.caption) === "RayLiminal Spatial Output");
-const isVirtual = output => output && output.name.startsWith(target.prefix);
-const onDesktop = output => output && !isVirtual(output) && !(scene && output === scene.output);
+const isVirtual = output => output && output.name.startsWith("%s");
+const isNormal = output => {
+    const scene = findScene();
+    return output && !isVirtual(output) && !(scene && output === scene.output);
+};
+const outputUnder = ({x, y}) => workspace.screens.find(({geometry: area}) =>
+    x >= area.x && x < area.x + area.width && y >= area.y && y < area.y + area.height);
+""" % VIRTUAL_PREFIX
+
+# Runs as long as the glasses view is open.
+SHORTCUTS = OUTPUT_KINDS + """
+// The mouse may still be on a normal screen because it never entered the glasses view.
+registerShortcut("%s", "Switch keyboard and mouse between RayLiminal and the desktop", "%s", () => {
+    const output = outputUnder(workspace.cursorPos);
+    send(output && findScene() && !isNormal(output) ? "desktop" : "glasses");
+});
+const ready = registerShortcut("RayLiminalReleasePointer", "Release RayLiminal pointer",
+                               "Meta+Shift+Escape", () => send("release"));
+send(ready ? "ready" : "unavailable");
+
+// Plasma opens its launcher on a screen with a panel, and new windows follow the launcher.
+// Bring both to the screen in the glasses that has the mouse, or had it before the toolbar.
+let last = "";
+const nameInUse = () => {
+    const output = outputUnder(workspace.cursorPos);
+    if (!output || isNormal(output)) return "";
+    if (isVirtual(output)) return output.name;
+    const other = workspace.screens.find(({name}) => name === last) || workspace.screens.find(isVirtual);
+    return other ? other.name : "";
+};
+workspace.windowActivated.connect(window => {
+    if (window && isVirtual(window.output)) last = window.output.name;
+});
+workspace.windowAdded.connect(window => {
+    const name = nameInUse();
+    if (!name || window.pid === target.pid || window.transient || !(window.normalWindow || window.appletPopup)) return;
+    const move = () => {
+        const output = workspace.screens.find(candidate => candidate.name === name);
+        if (output && window.output !== output) workspace.sendClientToScreen(window, output);
+    };
+    move();
+    // Plasma puts the launcher back beside its panel when its size changes.
+    if (window.appletPopup) window.outputChanged.connect(move);
+});
+""" % (SWITCH_ACTION, SWITCH_KEY)
+
+# KWin itself would use the nearest output. That can be the one behind the glasses view.
+CLEAR_OUTPUT = OUTPUT_KINDS + """
+const normal = workspace.screens.find(isNormal);
+for (const window of normal ? workspace.windowList() : []) {
+    if (window.normalWindow && window.output && window.output.name === target.output) {
+        workspace.sendClientToScreen(window, normal);
+    }
+}
+send(true);
+"""
+
+FOCUS = OUTPUT_KINDS + """
+const scene = findScene();
 const active = workspace.activeWindow;
 const result = {resume: active && isVirtual(active.output) ? String(active.internalId) : "", dx: 0, dy: 0};
 let area = null;
 if (target.side === "desktop") {
     // The topmost window is the one that was used last.
     const next = [...workspace.stackingOrder].reverse().find(window =>
-        window.normalWindow && !window.minimized && onDesktop(window.output)
+        window.normalWindow && !window.minimized && isNormal(window.output)
         && (window.onAllDesktops || window.desktops.includes(workspace.currentDesktop)));
-    const screen = workspace.screens.find(onDesktop);
+    const screen = workspace.screens.find(isNormal);
     area = next ? next.frameGeometry : screen ? screen.geometry : null;
     workspace.activeWindow = next || null;
 } else if (scene) {
@@ -197,6 +257,13 @@ class Workspace:
                 break
             time.sleep(0.15)
         raise RuntimeError("RayLiminal could not identify the new Plasma virtual monitor.")
+
+    def clear(self, output, parent):
+        """Bring the windows on our output to a normal screen before the output goes away."""
+        try:
+            self.run(CLEAR_OUTPUT, {"output": output, "pid": parent})
+        except (RuntimeError, self.glib.Error):
+            pass  # KWin then moves them itself.
 
     def confirm(self, notice):
         return self.ask([{"id": "continue", "label": "Continue", "translate": True}], notice) == "continue"

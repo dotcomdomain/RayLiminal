@@ -30,8 +30,6 @@ FRAME_HEADER = struct.Struct("<IIIII")
 PERSIST_UNTIL_REVOKED = 2
 RESTORE_SECONDS = 3
 PORTAL_SIZE = (1920, 1080)
-SWITCH_ACTION = "RayLiminalSwitchInput"
-SWITCH_KEY = "Meta+Shift+G"
 PERMISSION_NOTICE = ("KDE asks once if RayLiminal may control the pointer and keyboard. The question opens on "
                      "your desktop. Allow it and leave the checkbox selected.")
 PERMISSION_EXPIRED = "The saved KDE permission is no longer valid. Answer the KDE question on your desktop."
@@ -451,7 +449,7 @@ def write_status(directory, message):
     write_json(directory / "app-status.json", message)
 
 
-def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_path=None):
+def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_path=None, parent=0):
     from panel_host import FramePacer
 
     workspace = monitor = None
@@ -550,6 +548,7 @@ def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_p
             pending.replace(frame_path)
     finally:
         if monitor:
+            workspace.clear(output, parent)
             monitor.close()
         if pipeline:
             pipeline.set_state(gst.State.NULL)
@@ -595,7 +594,7 @@ class InputSwitch:
         return True
 
     def apply(self, side):
-        from kwin_workspace import FOCUS, VIRTUAL_PREFIX
+        from kwin_workspace import FOCUS
 
         def receive(result):
             if side == "desktop":
@@ -608,11 +607,13 @@ class InputSwitch:
             stop()
             return False
 
-        stop = self.workspace.start(FOCUS, {"side": side, "pid": self.parent, "prefix": VIRTUAL_PREFIX,
+        stop = self.workspace.start(FOCUS, {"side": side, "pid": self.parent,
                                             "resume": self.resume}, receive, "rayliminal-input-" + side)
 
     def key(self):
         """The shortcut can be changed in KDE's settings, so ask for the current one."""
+        from kwin_workspace import SWITCH_ACTION, SWITCH_KEY
+
         try:
             keys, = self.workspace.call(
                 "/kglobalaccel", "org.kde.KGlobalAccel", "shortcut",
@@ -623,29 +624,11 @@ class InputSwitch:
             return SWITCH_KEY
 
 
-def register_release_shortcut(portal, directory, parent):
-    from kwin_workspace import VIRTUAL_PREFIX, Workspace
+def run_shortcuts(portal, directory, parent):
+    from kwin_workspace import SHORTCUTS, Workspace
 
     workspace = Workspace(portal, directory)
     switch = InputSwitch(workspace, directory, parent)
-    script = f"""
-registerShortcut("{SWITCH_ACTION}", "Switch keyboard and mouse between RayLiminal and the desktop",
-                 "{SWITCH_KEY}", () => send(otherSide()));
-""" + """
-// The mouse may still be on a normal screen because it never entered the glasses view.
-function otherSide() {
-    const scene = workspace.windowList().find(window =>
-        window.pid === target.pid && String(window.caption) === "RayLiminal Spatial Output");
-    const {x, y} = workspace.cursorPos;
-    const output = workspace.screens.find(({geometry: area}) =>
-        x >= area.x && x < area.x + area.width && y >= area.y && y < area.y + area.height);
-    const inGlasses = output && scene && (output === scene.output || output.name.startsWith(target.prefix));
-    return inGlasses ? "desktop" : "glasses";
-}
-const ready = registerShortcut("RayLiminalReleasePointer", "Release RayLiminal pointer",
-                               "Meta+Shift+Escape", () => send("release"));
-send(ready ? "ready" : "unavailable");
-"""
     def on_event(event):
         if event == "ready":
             (directory / "release-ready").touch()
@@ -659,7 +642,7 @@ send(ready ? "ready" : "unavailable");
 
     timer = portal.glib.timeout_add(100, switch.check)
     try:
-        workspace.run(script, {"pid": parent, "prefix": VIRTUAL_PREFIX}, on_event=on_event)
+        workspace.run(SHORTCUTS, {"pid": parent}, on_event=on_event)
     finally:
         portal.glib.source_remove(timer)
         (directory / "release-ready").unlink(missing_ok=True)
@@ -687,13 +670,14 @@ def main():
             print("[]")
         elif args.release_shortcut:
             portal = ScreenCast(gio, glib)
-            register_release_shortcut(portal, args.release_shortcut, args.parent)
+            run_shortcuts(portal, args.release_shortcut, args.parent)
         elif not args.check:
             if args.directory is None or not args.width or not args.height:
                 parser.error("directory, width and height are required")
             portal = ScreenCast(gio, glib, args.interactive, args.monitor,
                                 SavedPermission(args.permission) if args.permission else None)
-            capture(portal, gst, args.directory, args.width, args.height, args.interactive, args.fps, args.frame)
+            capture(portal, gst, args.directory, args.width, args.height, args.interactive, args.fps, args.frame,
+                    args.parent)
     except Exception as error:
         if args.check_json:
             print(json.dumps([str(error)]))
