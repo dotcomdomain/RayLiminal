@@ -535,6 +535,8 @@ func _update_spatial_pointer() -> void:
 			if index < 0 or not FileAccess.file_exists(path):
 				continue
 			var panel: Node3D = workspace.panels[index]
+			if not panel.visible:
+				continue
 			var corners: Array = []
 			for direction in [Vector2(-1, 1), Vector2(1, 1), Vector2(1, -1), Vector2(-1, -1)]:
 				var world := panel.to_global(Vector3(direction.x * Workspace.PANEL_WIDTH / 2,

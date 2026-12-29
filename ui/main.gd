@@ -264,7 +264,11 @@ func _panel_id(index: int) -> int:
 
 func _workspace_action(action: String, index: int) -> void:
 	match action:
-		"select": selected = index
+		"select":
+			# The other windows are hidden while one is maximized. Bring them back first.
+			if _panel_id(index) != zoomed_id:
+				_restore_zoom()
+			selected = index
 		"delete": _delete_panel(index)
 		"edit": save_timer.start()
 		"recenter": _recenter()
@@ -535,6 +539,7 @@ func _update_status() -> void:
 
 
 func _reset_layout() -> void:
+	_restore_zoom()
 	spacing = 47.0
 	workspace.set_spacing(spacing)
 	workspace.reset_layout()
@@ -763,6 +768,7 @@ func _open_profiles() -> void:
 
 
 func _set_spacing(value: float) -> void:
+	_restore_zoom()
 	spacing = value
 	workspace.set_spacing(value)
 	save_timer.start()
