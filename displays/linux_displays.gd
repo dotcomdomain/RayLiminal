@@ -688,7 +688,8 @@ static func title_targets(bars: Array[Dictionary], view: Vector2) -> Array[Dicti
 			var area: Rect2 = bar[part]
 			var corners: Array = []
 			for corner in [area.position, Vector2(area.end.x, area.position.y), area.end, Vector2(area.position.x, area.end.y)]:
-				corners.append([corner.x / view.x, corner.y / view.y])
+				var point: Vector2 = (bar["frame"] as Transform2D) * corner
+				corners.append([point.x / view.x, point.y / view.y])
 			targets.append({"output": "", "corners": corners, "depth": float(bar["depth"]) - 0.001})
 	return targets
 

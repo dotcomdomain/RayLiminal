@@ -381,10 +381,10 @@ func _present_desktop() -> void:
 
 
 func _process(delta: float) -> void:
-	workspace.update_follow(_view_basis(), delta)
 	_restore_next_app()
 	if _driver_tracking_enabled():
 		_poll_driver_pose()
+	workspace.update_follow(_view_basis(), delta)
 
 
 func _view_basis() -> Basis:
@@ -394,6 +394,9 @@ func _view_basis() -> Basis:
 func _toggle_follow(index: int) -> void:
 	if index < 0 or index >= panel_ids.size():
 		return
+	if workspace.followed() >= 0:
+		# The place it had before it was maximized must not replace the one it gets now.
+		_restore_zoom()
 	workspace.follow(-1 if workspace.followed() == index else index, _view_basis())
 	save_timer.start()
 
@@ -552,8 +555,8 @@ func _reset_layout() -> void:
 	_restore_zoom()
 	spacing = 47.0
 	workspace.set_spacing(spacing)
-	workspace.reset_layout()
 	workspace.follow(-1)
+	workspace.reset_layout()
 	_save_layout()
 
 

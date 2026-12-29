@@ -179,9 +179,9 @@ func run() -> void:
 	var names := {"close": "Remove screen", "maximize": "Maximize or restore", "follow": "Follow my head",
 		"turn": "Turn to portrait", "resize": "Drag to resize"}
 	for part: String in names:
-		controls.set_cursor((bar[part] as Rect2).get_center())
+		controls.set_cursor(bar["frame"] * (bar[part] as Rect2).get_center())
 		check("name of " + part, controls.hint() == names[part])
-	controls.set_cursor((bar["title"] as Rect2).position + Vector2(9, 9))
+	controls.set_cursor(bar["frame"] * ((bar["title"] as Rect2).position + Vector2(9, 9)))
 	check("no name on the title", controls.hint().is_empty())
 
 	displays.output_preferences.clear()

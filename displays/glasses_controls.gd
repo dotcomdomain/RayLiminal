@@ -230,20 +230,20 @@ func click(button: int, pressed: bool) -> void:
 	if button == MOUSE_BUTTON_LEFT:
 		for chrome in title_bars:
 			var index: int = chrome["index"]
-			if (chrome["close"] as Rect2).has_point(cursor):
+			if _over(chrome, "close"):
 				adapter.workspace_action.emit("delete", index)
 				return
-			if (chrome["follow"] as Rect2).has_point(cursor):
+			if _over(chrome, "follow"):
 				adapter.workspace_action.emit("follow", index)
 				return
-			if (chrome["turn"] as Rect2).has_point(cursor):
+			if _over(chrome, "turn"):
 				adapter.workspace_action.emit("turn", index)
 				return
-			if (chrome["maximize"] as Rect2).has_point(cursor):
+			if _over(chrome, "maximize"):
 				adapter.workspace_action.emit("maximize", index)
 				return
-			var resize := (chrome["resize"] as Rect2).has_point(cursor)
-			if resize or (chrome["title"] as Rect2).has_point(cursor):
+			var resize := _over(chrome, "resize")
+			if resize or _over(chrome, "title"):
 				adapter.workspace_action.emit("select", index)
 				captured_id = adapter.panel_ids[index]
 				dragging = button
@@ -676,21 +676,24 @@ func _draw_titles(font: Font) -> void:
 		var left := camera.unproject_position(top_left)
 		var right := camera.unproject_position(top_right)
 		var corner := camera.unproject_position(bottom_right)
-		var width := right.x - left.x
+		var width := left.distance_to(right)
 		if width < 90:
 			continue
-		var title := Rect2(left.x, minf(left.y, right.y) - 26, width, 24)
+		# Everything on the title bar is measured along the top edge of the window.
+		var frame := Transform2D((right - left).angle(), left)
+		var title := Rect2(0, -26, width, 24)
 		var close := Rect2(title.end.x - 25, title.position.y, 25, title.size.y)
 		var maximize := Rect2(close.position.x - 25, title.position.y, 25, title.size.y)
 		var follow := Rect2(maximize.position.x - 25, title.position.y, 25, title.size.y)
 		var turn := Rect2()
 		if width >= 115 and adapter.can_turn_window(adapter.panel_ids[i]):
 			turn = Rect2(follow.position.x - 25, title.position.y, 25, title.size.y)
-		var resize := Rect2(corner + Vector2(2, 2), Vector2(18, 18))
-		if _covered(title.get_center(), i, depths) or _covered(close.get_center(), i, depths):
+		var resize := Rect2(corner * frame + Vector2(2, 2), Vector2(18, 18))
+		if _covered(frame * title.get_center(), i, depths) or _covered(frame * close.get_center(), i, depths):
 			continue
-		title_bars.push_front({"title": title, "close": close, "maximize": maximize, "follow": follow, "turn": turn, "resize": resize, "index": i,
+		title_bars.push_front({"frame": frame, "title": title, "close": close, "maximize": maximize, "follow": follow, "turn": turn, "resize": resize, "index": i,
 			"depth": depths[i]})
+		draw_set_transform_matrix(frame)
 		draw_rect(title, INK)
 		draw_string(font, title.position + Vector2(7, 17), adapter.window_title.call(adapter.panel_ids[i]),
 			HORIZONTAL_ALIGNMENT_LEFT, width - 85 - turn.size.x, 14, TEXT)
@@ -705,25 +708,30 @@ func _draw_titles(font: Font) -> void:
 		draw_string(font, close.position + Vector2(6, 17), "×", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, TEXT)
 		draw_rect(resize, INK)
 		draw_line(resize.end - Vector2(13, 3), resize.end - Vector2(3, 13), MINT, 2)
+	draw_set_transform_matrix(Transform2D.IDENTITY)
 
 
 ## The name of the title bar button under the pointer.
 func hint() -> String:
 	for bar in title_bars:
 		var index: int = bar["index"]
-		if (bar["close"] as Rect2).has_point(cursor):
+		if _over(bar, "close"):
 			return tr(adapter.close_label(adapter.panel_ids[index]))
-		if (bar["maximize"] as Rect2).has_point(cursor):
+		if _over(bar, "maximize"):
 			return tr("Maximize or restore")
-		if (bar["follow"] as Rect2).has_point(cursor):
+		if _over(bar, "follow"):
 			return _follow_label(index)
-		if (bar["turn"] as Rect2).has_point(cursor):
+		if _over(bar, "turn"):
 			return _turn_label(index)
-		if (bar["resize"] as Rect2).has_point(cursor):
+		if _over(bar, "resize"):
 			return tr("Drag to resize")
-		if (bar["title"] as Rect2).has_point(cursor):
+		if _over(bar, "title"):
 			return ""
 	return ""
+
+
+func _over(bar: Dictionary, part: String) -> bool:
+	return (bar[part] as Rect2).has_point(cursor * (bar["frame"] as Transform2D))
 
 
 func _follow_label(index: int) -> String:
